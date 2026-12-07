@@ -1,0 +1,137 @@
+import { describe, expect, test } from "bun:test";
+import { Buffer } from "node:buffer";
+import sharp from "sharp";
+import { newSession, validSession } from "../lib/auth";
+import { reconcileDraft } from "../lib/reconcile";
+import { preparePhoto } from "../lib/media";
+import { activeShare, createShare, guestCanReadPhoto, shareByToken } from "../lib/sharing";
+import {
+  approve, blankDraft, contentSchema, emptyBook, matchesRecipe,
+  readerContent, requireMediaRole, saveDraft, settingsSchema, type Draft,
+} from "../lib/model";
+
+const id = "7548c35e-1667-4c86-9409-5296d7d37d23";
+const photo = { id: "a".repeat(64) + ".webp", alt: "Pasta on a plate" };
+const scan = { id: "b".repeat(64) + ".png", alt: "Handwritten recipe card" };
+const sample = (): Draft => ({
+  ...blankDraft(), title: "Sunday ragù", ingredients: ["2 tomatoes"], method: ["Simmer gently."],
+  photos: [photo], cover: photo.id,
+  source: { credit: "Example family credit", note: "Confirm the simmer time.", photo: scan },
+});
+
+describe("cookbook colors", () => {
+  test("accepts existing preset settings and stores a normalized custom accent", () => {
+    const settings = { name: "Dinner", theme: "olive" } as const;
+    expect(settingsSchema.parse(settings)).toEqual(settings);
+    expect(settingsSchema.parse({ ...settings, accentColor: "#18ABC3" }))
+      .toEqual({ ...settings, accentColor: "#18abc3" });
+    expect(settingsSchema.safeParse({ ...settings, accentColor: "url(https://example.invalid)" }).success).toBe(false);
+  });
+});
+
+describe("owner revisions", () => {
+  test("saves an incomplete draft and rejects an incomplete approval", () => {
+    const book = emptyBook();
+    saveDraft(book, id, 0, { ...blankDraft(), title: "Dinner" });
+    expect(() => approve(book, id, 1)).toThrow("Before approving");
+  });
+
+  test("records one revision after an identical write is retried", () => {
+    const book = emptyBook();
+    const draft = sample();
+    saveDraft(book, id, 0, draft);
+    expect(saveDraft(book, id, 0, draft).revision).toBe(1);
+    expect(book.recipes).toHaveLength(1);
+  });
+
+  test("preserves the approved revision when reopening a preview without editing", () => {
+    const book = emptyBook();
+    saveDraft(book, id, 0, sample());
+    const approved = approve(book, id, 1);
+    expect(saveDraft(book, id, 1, sample()).revision).toBe(approved.revision);
+    expect(book.recipes[0].published).toEqual(approved);
+  });
+
+  test("prevents stale saves and stale approval while keeping approved text unchanged", () => {
+    const book = emptyBook();
+    saveDraft(book, id, 0, sample());
+    const approved = approve(book, id, 1);
+    saveDraft(book, id, 1, { ...sample(), title: "New private name" });
+    expect(() => saveDraft(book, id, 1, { ...sample(), title: "Stale edit" })).toThrow("newer draft");
+    expect(() => approve(book, id, 1)).toThrow("changed after");
+    expect(book.recipes[0].published).toEqual(approved);
+    expect(approved.content.title).toBe("Sunday ragù");
+  });
+
+  test("drops all original-card fields from the reader projection", () => {
+    expect(readerContent(sample())).not.toHaveProperty("source");
+    expect(contentSchema.safeParse({ ...sample(), source: { ...sample().source, photo } }).success).toBe(false);
+  });
+
+  test("search accepts accent-free and ingredient terms", () => {
+    expect(matchesRecipe("ragu tomato", "Sunday ragù", ["2 tomatoes"])).toBe(true);
+    expect(matchesRecipe("ragu shrimp", "Sunday ragù", ["2 tomatoes"])).toBe(false);
+  });
+});
+
+describe("sessions and media", () => {
+  test("signed sessions reject tampering, expiry and a rotated key", () => {
+    const now = Date.now();
+    const token = newSession("some-test-owner-key", now);
+    expect(validSession(token, "some-test-owner-key", now)).toBe(true);
+    expect(validSession(token + "x", "some-test-owner-key", now)).toBe(false);
+    expect(validSession(token, "some-test-owner-key", now + 12 * 3600_000)).toBe(false);
+    expect(validSession(token, "different-test-owner-key", now)).toBe(false);
+  });
+
+  test("retains actual card bytes and gives duplicate images a stable object ID", async () => {
+    const png = await sharp({create: {width: 3, height: 3, channels: 3, background: "#b99773"}}).png().toBuffer();
+    const file = new File([new Uint8Array(png)], "example.png", { type: "image/png" });
+    const source = await preparePhoto(file, true);
+    expect(source.bytes).toEqual(Buffer.from(png));
+    const dish = await preparePhoto(file, false);
+    expect(dish.mime).toBe("image/webp");
+    expect(dish.id).toBe((await preparePhoto(file, false)).id);
+  });
+
+  test("rejects corrupt or disguised files", async () => {
+    const fake = new File(["<svg>"], "example.jpg", { type: "image/jpeg" });
+    await expect(preparePhoto(fake, false)).rejects.toThrow("couldn’t be opened");
+  });
+});
+
+test("source media IDs cannot become covers, and untyped pilot objects stay where they were", () => {
+  expect(() => requireMediaRole("source-" + scan.id, "dish", [])).toThrow("Choose a dish photo");
+  expect(() => requireMediaRole(photo.id, "dish", [])).toThrow("Choose a dish photo");
+  expect(() => requireMediaRole(photo.id, "dish", [photo.id])).not.toThrow();
+});
+
+test("three-way merge preserves independent private fields and asks only on competing edits", () => {
+  const base = sample();
+  const mine = { ...base, title: "Mine", method: ["My new method."] };
+  const saved = { ...base, title: "Saved", source: { ...base.source, credit: "New source credit" } };
+  const { draft, conflicts } = reconcileDraft(base, mine, saved, { "Recipe name": "saved" });
+  expect(conflicts.map(conflict => conflict.label)).toEqual(["Recipe name"]);
+  expect(draft.title).toBe("Saved");
+  expect(draft.method).toEqual(mine.method);
+  expect(draft.source.credit).toBe("New source credit");
+});
+
+
+test("guest snapshots retain only approved reader content and expire", () => {
+  const book = emptyBook();
+  saveDraft(book, id, 0, sample());
+  expect(() => createShare(book, id)).toThrow("Approve a recipe");
+  approve(book, id, 1);
+  const now = Date.now();
+  const shared = createShare(book, id, now);
+  expect(shared.recipes[0].published.content).not.toHaveProperty("source");
+  expect(guestCanReadPhoto(shared, photo.id)).toBe(true);
+  expect(guestCanReadPhoto(shared, scan.id)).toBe(false);
+  expect(guestCanReadPhoto(shared, "dish-" + "f".repeat(64) + ".webp")).toBe(false);
+  saveDraft(book, id, 1, { ...sample(), title: "Revised privately" });
+  approve(book, id, 2);
+  expect(activeShare(book, id, now)?.recipes[0].published.content.title).toBe("Sunday ragù");
+  expect(createShare(book, id, now).token).toBe(shared.token);
+  expect(shareByToken(book, shared.token, shared.expiresAt)).toBeUndefined();
+});

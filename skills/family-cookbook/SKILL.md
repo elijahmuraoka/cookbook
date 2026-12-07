@@ -1,0 +1,41 @@
+---
+name: family-cookbook
+description: Use for cooking questions, dinner ideas, recipe adaptations, pantry substitutions, handwritten recipe cards, food photos, or when the user asks to find, save, revise, or revisit a recipe or cook.
+prerequisites:
+  tools:
+    - bun
+  env:
+    - COOKBOOK_URL
+    - COOKBOOK_AGENT_TOKEN
+required_environment_variables:
+  - name: COOKBOOK_URL
+    required_for: cookbook connection
+    optional: true
+  - name: COOKBOOK_AGENT_TOKEN
+    required_for: private cookbook lookup and saves
+    optional: true
+  - name: COOKBOOK_VERCEL_AUTOMATION_SECRET
+    required_for: access to a Vercel-protected cookbook
+    optional: true
+---
+
+# Family Cookbook
+
+Use the connected cookbook as the source for this person's recipes, cooks, and stated tastes. Read [the command reference](references/api.md) when you need to retrieve or save data. The connection needs a private URL and a cooking token supplied through the runtime's secret store.
+
+## Find or propose a recipe
+
+- If the connection is available, look at the book, the relevant cooks, and explicit preferences before proposing a recipe. Retrieve only when it helps. Use the ingredients, time, and equipment the user gives you.
+- Choose a workable route first. Ask a question if the answer changes what they can cook. State any consequential assumption and suggest a substitution when an ingredient is missing.
+- Give clear amounts, sequencing, doneness cues, and timing. Distinguish the recipe as written, a cook's actual changes, and a new proposal.
+- Follow stated likes and dislikes ahead of learned observations. Use the observation's cook record as evidence. Avoid using a plan or a photo alone as evidence that a dish was cooked or enjoyed.
+- Link to the selected recipe's returned `cookUrl` when the user is ready to cook. When only `recipeUrl` is available, give the private editor link and mention any missing steps or ingredients that matter.
+
+## Capture or log a cook
+
+- On a request to save, find the matching recipe first. Keep the original card or link, credit, and confirmed text. A partial recipe can be saved as a draft. Put unreadable or conflicting details in review notes and leave uncertain quantities open.
+- If a photo is clearly an original card, attach it as the private source. If it clearly documents a finished cook, offer to match it to the right recipe. For an ambiguous photo, ask what it shows before attaching it. Preserve the photo caption and any credit supplied.
+- Record a new cook for a new attempt. Save actual changes, a rating only if given, and the user's feedback. Add later photos to that cook. When the user says what they'd change next time, save a short observation linked to that cook. Use the same UUID and request on a retry. Reload the latest revision before reconciling a conflict.
+- Give the user the returned private link to what was saved. Use `cookUrl` after recording a cook so they can find it in Cook history. Suggest review when ingredients or steps are incomplete. Leave sharing and approval in the owner's browser. Keep credentials and private source material out of chat and public attachments.
+
+When the cookbook connection is unavailable, keep helping in chat and clearly state if a requested save could not be verified.

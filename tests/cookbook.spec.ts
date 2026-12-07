@@ -1,0 +1,691 @@
+import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { randomUUID } from "node:crypto";
+import sharp from "sharp";
+
+const key = "local-test-key-for-cookbook-review-only";
+let image: Buffer;
+
+test.beforeAll(async () => {
+  image = await sharp({create:{width:640,height:420,channels:3,background:"#a47554"}}).jpeg().toBuffer();
+});
+
+async function signIn(page: Page) {
+  await page.getByLabel("Cookbook key").fill(key);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+async function openBook(page: Page) {
+  await page.goto("/");
+  await signIn(page);
+  const setup = page.getByRole("button", { name: "Open my cookbook" });
+  const library = page.getByRole("link", { name: "Add a recipe" });
+  await expect(setup.or(library)).toBeVisible();
+  if (await setup.isVisible()) await setup.click();
+  await expect(page.getByRole("link", { name: "Add a recipe" })).toBeVisible();
+}
+
+async function attach(page: Page, action: string, buffer: Buffer = image) {
+  const selection = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: action, exact: true }).click();
+  await (await selection).setFiles({ name: "sanitized.jpg", mimeType: "image/jpeg", buffer });
+}
+
+test("manual draft, upload recovery, approval, private edits and cooking", async ({ page, context }, info) => {
+  const title = "Test tomato ragù " + info.project.name + " " + Date.now();
+  await openBook(page);
+  if (info.project.name === "desktop") {
+    await page.keyboard.press("Tab");
+    const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(a11y.violations).toEqual([]);
+  }
+  await page.getByRole("link", { name: "Add a recipe" }).click();
+  await page.getByLabel("Recipe name").fill(title);
+  await page.getByLabel("Description").fill("A sanitized fixture for browser verification.");
+  await page.getByLabel("Ingredients").fill("2 tomatoes\n1 teaspoon salt");
+  await page.getByLabel("Method").fill("Chop the tomatoes.\nSimmer gently.");
+  await page.getByLabel("Source credit").fill("Private synthetic credit");
+
+  await attach(page, "Add photo", Buffer.from("invalid image"));
+  await expect(page.getByText(/This image couldn’t be opened/)).toBeVisible();
+  const drop = (route: import("@playwright/test").Route) => route.abort("connectionreset");
+  await page.route("**/api/media", drop, { times: 1 });
+  await attach(page, "Add photo");
+  await expect(page.getByText(/Connection lost/)).toBeVisible();
+  await expect(page.getByLabel("Recipe name")).toHaveValue(title);
+  await attach(page, "Add photo");
+  await expect(page.getByText("Cover photo", { exact: true })).toBeVisible();
+  await page.getByLabel("Photo description").fill("Synthetic fixture for a dish photo");
+  await attach(page, "Attach original card");
+  await expect(page.getByText("View handwritten card")).toBeVisible();
+  await page.getByText("View handwritten card").click();
+  await expect(page.getByAltText("Original recipe card")).toBeVisible();
+  await page.getByRole("button", { name: "Save & preview" }).click();
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByText("Private synthetic credit")).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve this version" }).click();
+  await expect(page).toHaveURL(/#read\//);
+  await page.getByRole("checkbox", { name: "2 tomatoes" }).check();
+  await expect(page.getByRole("checkbox", { name: "2 tomatoes" })).toBeChecked();
+  await page.getByRole("navigation", { name: "Recipe sections" }).getByRole("button", { name: "Method" }).click();
+  await expect(page.locator("#method")).toBeFocused();
+  const readerUrl = page.url();
+
+  await page.getByRole("link", { name: "My recipes", exact: true }).click();
+  await page.getByRole("article").getByRole("link", { name: title }).click();
+  await page.getByLabel("Recipe name").fill("Changed privately " + info.project.name);
+  await context.clearCookies({ name: "cookbook_owner" });
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in again" })).toBeVisible();
+  await signIn(page);
+  await expect(page.getByLabel("Recipe name")).toHaveValue("Changed privately " + info.project.name);
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Draft saved privately.")).toBeVisible();
+  await page.goto(readerUrl);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  const media = await page.getByAltText("Synthetic fixture for a dish photo").getAttribute("src");
+  const outsider = await page.context().browser()!.newContext();
+  try {
+    expect((await outsider.request.get(new URL("/api/book", readerUrl).href)).status()).toBe(401);
+    expect((await outsider.request.get(new URL(media!, readerUrl).href)).status()).toBe(401);
+  } finally { await outsider.close(); }
+  await page.goto("/#library");
+  await page.getByRole("searchbox").fill("private synthetic credit handwritten");
+  const originalCard = page.getByRole("button", { name: "View photo: Original recipe card, Changed privately " + info.project.name, exact: true });
+  await expect(originalCard).toBeVisible();
+  await originalCard.click();
+  await expect(page.getByRole("dialog").getByAltText("Original recipe card")).toBeVisible();
+  await page.getByRole("button", { name: "Close photo" }).click();
+  await expect(originalCard).toBeFocused();
+  await page.goto("/#reader");
+  await page.getByRole("searchbox").fill("private synthetic credit handwritten");
+  await expect(page.getByText("No matches", { exact: true })).toBeVisible();
+  await expect(originalCard).toHaveCount(0);
+  await page.getByRole("searchbox").fill("Synthetic fixture for a dish photo");
+  await page.getByRole("button", { name: "View photo: Synthetic fixture for a dish photo, " + title, exact: true }).click();
+  const readerPhoto = page.getByRole("dialog");
+  await expect(readerPhoto.getByRole("link", { name: "Open full-size photo" })).toHaveAttribute("href", media!);
+  await readerPhoto.getByRole("link", { name: "Open recipe" }).click();
+  await expect(page).toHaveURL(readerUrl);
+});
+
+test("agent captures one private draft per request and cannot read or approve", async ({ page }, info) => {
+  await openBook(page);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Olive" }).check();
+  await page.getByRole("button", { name: "Save appearance" }).click();
+  await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
+  const themes = [
+    { name: "Oxblood", accent: "#753b43" },
+    { name: "Ink blue", accent: "#354e61" },
+    { name: "Olive", accent: "#465439" },
+  ];
+  for (const theme of themes) {
+    await page.getByRole("radio", { name: theme.name }).check();
+    const previewAccent = await page.locator(".theme-preview").evaluate(element => getComputedStyle(element).getPropertyValue("--accent").trim());
+    expect(previewAccent).toBe(theme.accent);
+  }
+  await page.getByRole("button", { name: /^(Pair an agent|Replace draft token)$/ }).click();
+  const token = await page.getByLabel("Draft token").inputValue();
+  const requestId = randomUUID();
+  const title = "Agent test card " + info.project.name + " " + Date.now();
+  const outsider = await page.context().browser()!.newContext();
+  const baseURL = new URL(page.url()).origin;
+  try {
+    const headers = { Authorization: "Bearer " + token };
+    const multipart = { recipe: JSON.stringify({ requestId, title, credit: "Synthetic source", reviewNote: "Where does the first spoonful go?" }),
+      sourcePhoto: { name: "example.jpg", mimeType: "image/jpeg", buffer: image } };
+    const capture = await outsider.request.post(baseURL + "/api/agent/capture", { headers, multipart });
+    expect(capture.status()).toBe(201);
+    expect(await capture.json()).toMatchObject({ id: requestId, created: true });
+    const again = await outsider.request.post(baseURL + "/api/agent/capture", { headers, multipart });
+    expect(again.status()).toBe(200);
+    expect(await again.json()).toMatchObject({ id: requestId, created: false });
+    expect((await outsider.request.get(baseURL + "/api/book", { headers })).status()).toBe(401);
+    expect((await outsider.request.post(baseURL + "/api/recipes/" + requestId + "/approve", { headers })).status()).toBe(401);
+    await page.goto("/#edit/" + requestId);
+    await expect(page.getByLabel("Recipe name")).toHaveValue(title);
+    await expect(page.getByLabel("Source credit")).toHaveValue("Synthetic source");
+    await expect(page.getByLabel("Review notes")).toHaveValue("Where does the first spoonful go?");
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Revoke access" }).click();
+    await expect(page.getByText("Draft token revoked.")).toBeVisible();
+    expect((await outsider.request.post(baseURL + "/api/agent/capture", { headers, multipart })).status()).toBe(401);
+  } finally { await outsider.close(); }
+});
+
+test("leaving an unfinished cook asks before discarding notes and can cancel an upload", async ({ page }) => {
+  await openBook(page);
+  const base = new URL(page.url()).origin;
+  const id = randomUUID();
+  const owner = { Origin: base };
+  const draft = {
+    title: "Cook note navigation fixture", summary: "", duration: "", yield: "", ingredients: ["1 onion"],
+    method: ["Cook gently."], photos: [], cover: null, source: { credit: "", note: "", photo: null },
+  };
+  expect((await page.request.put("/api/recipes/" + id, { headers: owner, data: { expectedRevision: 0, content: draft } })).ok()).toBeTruthy();
+  await page.goto("/#cook/" + id);
+  await page.getByRole("button", { name: "Log a cook" }).click();
+  const notes = page.getByLabel("How did it turn out?");
+  await notes.fill("Sweeter than expected. Use more lemon.");
+  const leave = page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" });
+  const dialog = page.waitForEvent("dialog", { timeout: 2500 }).then(async item => {
+    await item.dismiss();
+    return item.message();
+  });
+  await leave.click();
+  expect(await dialog).toContain("unsaved");
+  await expect(page).toHaveURL(/#cook\//);
+  await expect(notes).toHaveValue("Sweeter than expected. Use more lemon.");
+
+  let release: (() => void) | undefined;
+  const stalled = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/media", async route => {
+    await stalled;
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  try {
+    await page.getByLabel("Add cook photos").setInputFiles({ name: "onions.jpg", mimeType: "image/jpeg", buffer: image });
+    await page.getByRole("button", { name: "Cancel upload" }).click();
+    await expect(page.getByText(/Upload cancelled/)).toBeVisible();
+    await expect(notes).toHaveValue("Sweeter than expected. Use more lemon.");
+  } finally {
+    release?.();
+  }
+  await page.getByRole("button", { name: "Save cook" }).click();
+  await expect(page.getByRole("article").getByText("Sweeter than expected. Use more lemon.")).toBeVisible();
+  await leave.click();
+  await expect(page).toHaveURL(/#library$/);
+});
+
+test("combines an agent's late photo with browser cook notes and reviews competing edits", async ({ page, context }, info) => {
+  await openBook(page);
+  const base = new URL(page.url()).origin;
+  const owner = { Origin: base };
+  const recipe = randomUUID();
+  const cook = randomUUID();
+  const draft = {
+    title: "Shared cook fixture", summary: "", duration: "", yield: "", ingredients: ["1 onion"],
+    method: ["Cook gently."], photos: [], cover: null, source: { credit: "", note: "", photo: null },
+  };
+  expect((await page.request.put("/api/recipes/" + recipe, { headers: owner, data: { expectedRevision: 0, content: draft } })).ok()).toBeTruthy();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: /^(Pair a cooking agent|Replace cooking token)$/ }).click();
+  const headers = { Authorization: "Bearer " + await page.getByLabel("Cooking token", { exact: true }).inputValue() };
+  const outside = await context.browser()!.newContext();
+  try {
+    const first = { recipeId: recipe, cookedOn: "2026-12-07", changes: "", notes: "Initial notes", rating: null, photos: [] };
+    const path = base + "/api/cooks/" + cook;
+    const saveFromAgent = (expectedRevision: number, content: object) => outside.request.put(path, { headers, data: { expectedRevision, content } });
+    expect((await saveFromAgent(0, first)).ok()).toBeTruthy();
+    await page.goto("/#cook/" + recipe);
+    await page.getByRole("button", { name: "Edit cook" }).click();
+    await page.getByLabel("How did it turn out?").fill("More lemon helped.");
+    const upload = await outside.request.post(base + "/api/media", { headers, multipart: {
+      image: { name: "onions.jpg", mimeType: "image/jpeg", buffer: image },
+    } });
+    expect(upload.ok()).toBeTruthy();
+    const photo = { ...await upload.json(), alt: "Photo from the cook" };
+    const agentEdit = { ...first, photos: [photo] };
+    expect((await saveFromAgent(1, agentEdit)).ok()).toBeTruthy();
+    await page.getByRole("button", { name: "Save cook" }).click();
+    const row = page.getByRole("region", { name: "Cook history" }).getByRole("article");
+    await expect(row.getByText("More lemon helped.", { exact: true })).toBeVisible({ timeout: 3500 });
+    await expect(row.getByText("Photo from the cook", { exact: true })).toBeVisible();
+
+    await page.route("**/api/media/" + photo.id, route => route.fulfill({ status: 401 }), { times: 1 });
+    await page.getByRole("button", { name: "Edit cook" }).click();
+    await expect(page.locator(".journal-form .photo-unavailable")).toBeVisible();
+    await page.getByLabel("How did it turn out?").fill("Cook another five minutes.");
+    await page.getByLabel("Caption for photo 1").fill("Onions when I turned off the stove.");
+    expect((await saveFromAgent(3, { ...agentEdit, notes: "Turn the heat down sooner.",
+      photos: [{ ...photo, alt: "Onions in the pan." }],
+    })).ok()).toBeTruthy();
+    expect((await outside.request.put(base + "/api/recipes/" + recipe, { headers, data: {
+      expectedRevision: 1, content: { ...draft, summary: "The agent updated the recipe description." },
+    } })).ok()).toBeTruthy();
+    await context.clearCookies({ name: "cookbook_owner" });
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await expect(page.getByRole("heading", { name: "Sign in again" })).toBeVisible();
+    await signIn(page);
+    await expect(page.getByLabel("How did it turn out?")).toHaveValue("Cook another five minutes.");
+    const thumbnail = page.locator(".journal-form .journal-photos img");
+    await expect(thumbnail).toBeVisible();
+    await expect.poll(() => thumbnail.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Save cook" }).click();
+    const review = page.getByRole("region", { name: "Newer cook changes" });
+    await expect(review.getByText("Turn the heat down sooner.", { exact: true })).toBeVisible();
+    await expect(review.getByText("Onions in the pan.", { exact: true })).toBeVisible();
+    await review.getByRole("group", { name: "How did it turn out?", exact: true }).getByRole("radio", { name: /My changes/ }).check();
+    await review.getByRole("group", { name: "Cook photos", exact: true }).getByRole("radio", { name: /My changes/ }).check();
+    await review.getByRole("button", { name: "Combine changes" }).click();
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await expect(row.getByText("Cook another five minutes.", { exact: true })).toBeVisible();
+    await expect(row.getByText("Onions when I turned off the stove.", { exact: true })).toBeVisible();
+    const final = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(final.cooks.filter((item: { recipeId: string }) => item.recipeId === recipe)).toMatchObject([
+      { id: cook, revision: 5, notes: "Cook another five minutes.", photos: [{ ...photo, alt: "Onions when I turned off the stove." }] },
+    ]);
+
+    await page.getByRole("button", { name: "Log a cook" }).click();
+    await page.getByLabel("How did it turn out?").fill("A different batch was still crisp.");
+    let acceptedId: string | undefined;
+    await page.route("**/api/cooks/*", async route => {
+      const accepted = await route.fetch();
+      if (accepted.ok()) acceptedId = (await accepted.json()).id;
+      if (info.project.name === "phone") await route.fulfill({ status: 200, body: "Truncated response" });
+      else await route.abort("connectionreset");
+    }, { times: 1 });
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await expect(page.getByText(/Connection lost|connection didn’t finish/)).toBeVisible();
+    expect(acceptedId).toBeTruthy();
+    expect((await outside.request.put(base + "/api/cooks/" + acceptedId, { headers, data: {
+      expectedRevision: 1,
+      content: { ...first, notes: "A different batch was still crisp.", photos: [{ ...photo, alt: "Second cook photo" }] },
+    } })).ok()).toBeTruthy();
+    await page.getByLabel("What changed?").fill("Started on a hotter pan.");
+    await page.getByRole("button", { name: "Save cook" }).click();
+    const recovered = row.filter({ hasText: "A different batch was still crisp." });
+    await expect(recovered.getByText("Started on a hotter pan.")).toBeVisible();
+    await expect(recovered.getByText("Second cook photo", { exact: true })).toBeVisible();
+    const book = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(book.cooks.filter((item: { recipeId: string }) => item.recipeId === recipe)).toHaveLength(2);
+  } finally { await outside.close(); }
+});
+
+test("merge concurrent fields, cancel a stalled upload, and reject improper photo references", async ({ page }) => {
+  await openBook(page);
+  await page.getByRole("link", { name: "Add a recipe" }).click();
+  await page.getByLabel("Recipe name").fill("Merge and media fixture");
+  await page.getByLabel("Method").fill("Original step.");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Draft saved privately.")).toBeVisible();
+  const id = page.url().split("/").at(-1)!;
+  const origin = new URL(page.url()).origin;
+  const request = page.context().request;
+  const book = await (await request.get(origin + "/api/book")).json();
+  const original = book.recipes.find((item: { id: string }) => item.id === id);
+  const put = (content: object, expectedRevision: number) => request.put(origin + "/api/recipes/" + id,
+    { headers: { Origin: origin }, data: { expectedRevision, content } });
+  const saved = { ...original.draft, source:{...original.draft.source, credit:"Credit from another tab"} };
+  expect((await put(saved, original.revision)).status()).toBe(200);
+  await page.getByLabel("Method").fill("My new step.");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const combine = page.getByRole("button", { name: "Combine changes" });
+  await expect(combine).toBeEnabled();
+
+  let release: (() => void) | undefined;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/media", async route => {
+    await held;
+    await route.abort().catch(() => undefined);
+  }, { times: 1 });
+  try {
+    await attach(page, "Add photo");
+    await expect(page.getByText("Uploading photo…")).toBeVisible();
+    await expect(combine).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel upload" }).click();
+    await expect(page.getByText("Upload cancelled. Your edits are still here.")).toBeVisible();
+    await combine.click();
+    await expect(page.getByLabel("Source credit")).toHaveValue("Credit from another tab");
+    await expect(page.getByLabel("Method")).toHaveValue("My new step.");
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(page.getByText("Draft saved privately.")).toBeVisible();
+  } finally { release?.(); }
+
+  const attachment = await request.post(origin + "/api/media", { headers:{Origin:origin},
+    multipart:{kind:"source",image:{name:"original.jpg",mimeType:"image/jpeg",buffer:image}} });
+  expect(attachment.status()).toBe(201);
+  const source = await attachment.json();
+  const sourceAsCover = await put({ ...saved, photos:[source],cover:source.id }, original.revision + 2);
+  expect(sourceAsCover.status()).toBe(422);
+  const missing = { id:"dish-" + "c".repeat(64) + ".webp", alt:"Missing" };
+  const missingCover = await put({ ...saved,photos:[missing],cover:missing.id },original.revision + 2);
+  expect(missingCover.status()).toBe(422);
+  expect(await missingCover.json()).toMatchObject({error:"An attached photo is missing. Reattach it before saving or approving."});
+});
+
+test("returns to search and cooking checks and recovers a stale reader preview", async ({ page }, info) => {
+  const title = "Miso salmon " + info.project.name + " " + Date.now();
+  await openBook(page);
+  await page.getByRole("link", { name: "Add a recipe" }).click();
+  await page.getByLabel("Recipe name").fill(title);
+  await page.getByLabel("Ingredients").fill("2 fillets\n1 tablespoon miso");
+  await page.getByLabel("Method").fill("Brush the fish with miso.");
+  await attach(page, "Add photo");
+  await page.getByRole("button", { name: "Save & preview" }).click();
+  await page.getByRole("button", { name: "Approve this version" }).click();
+  await expect(page).toHaveURL(/#read\//);
+  const id = page.url().split("/").at(-1)!;
+  const ingredient = page.getByRole("checkbox", { name: "2 fillets" });
+  await ingredient.check();
+  const navigation = page.getByRole("navigation", { name: "Cookbook navigation" });
+  await navigation.getByRole("link", { name: "Reader view" }).click();
+  const search = page.getByRole("searchbox");
+  await search.fill(title);
+  await page.getByRole("article").getByRole("link", { name: title }).click();
+  await expect(ingredient).toBeChecked();
+  await navigation.getByRole("link", { name: "Reader view" }).click();
+  await expect(search).toHaveValue(title);
+  await expect(page.getByText("1 match", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search).toBeFocused();
+  await page.getByRole("article").getByRole("link", { name: title }).click();
+
+  const origin = new URL(page.url()).origin;
+  const api = page.context().request;
+  const getRecipe = async () => {
+    const snapshot = await (await api.get(origin + "/api/book")).json();
+    return snapshot.recipes.find((recipe: {id: string}) => recipe.id === id);
+  };
+  const approved = await getRecipe();
+  await page.getByRole("link", { name: "Edit recipe" }).click();
+  await page.getByRole("button", { name: "Save & preview" }).click();
+  await expect(page).toHaveURL(/#preview\//);
+  expect((await getRecipe()).revision).toBe(approved.revision);
+
+  const editedTitle = title + " with ginger";
+  const edit = await api.put(origin + "/api/recipes/" + id, {
+    headers: { Origin: origin },
+    data: { expectedRevision: approved.revision, content: { ...approved.draft, title: editedTitle } },
+  });
+  expect(edit.status()).toBe(200);
+  await page.getByRole("button", { name: "Approve this version" }).click();
+  await page.getByRole("button", { name: "Open latest preview" }).click();
+  await expect(page.getByRole("heading", { name: editedTitle })).toBeVisible();
+  await page.getByRole("button", { name: "Approve this version" }).click();
+  await expect(page).toHaveURL(/#read\//);
+  await expect(ingredient).not.toBeChecked();
+});
+
+test("previews and saves a custom accent across reloads, then resets to a preset", async ({ page }) => {
+  await openBook(page);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Custom", exact: true }).check();
+  const hex = page.getByRole("textbox", { name: "Hex color", exact: true });
+  const picker = page.getByLabel("Accent color", { exact: true });
+  const save = page.getByRole("button", { name: "Save appearance", exact: true });
+  const getAccent = (selector: string) => page.locator(selector).evaluate(element =>
+    getComputedStyle(element).getPropertyValue("--accent").trim());
+  const originalAccent = await getAccent(".app");
+
+  await picker.fill("#325f8a");
+  await expect(hex).toHaveValue("#325f8a");
+  expect(await getAccent(".theme-preview")).toBe("#325f8a");
+  expect(await getAccent(".app")).toBe(originalAccent);
+  await hex.fill("#nothex");
+  await save.click();
+  await expect(page.getByText("Enter a hex color, such as #325F8A.")).toBeVisible();
+  await expect(hex).toBeFocused();
+  expect(await getAccent(".theme-preview")).toBe("#325f8a");
+
+  await hex.fill("#FFC");
+  await expect(picker).toHaveValue("#ffffcc");
+  await expect(page.getByText("Light shades are deepened for readable text and buttons.")).toBeVisible();
+  const adjusted = await getAccent(".theme-preview");
+  expect(adjusted).not.toBe("#ffffcc");
+  await save.click();
+  await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Custom", exact: true })).toBeChecked();
+  await expect(hex).toHaveValue("#ffffcc");
+  expect(await getAccent(".app")).toBe(adjusted);
+  const a11y = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(a11y.violations).toEqual([]);
+
+  await page.getByRole("radio", { name: "Ink blue", exact: true }).check();
+  expect(await getAccent(".theme-preview")).toBe("#354e61");
+  await save.click();
+  await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Ink blue", exact: true })).toBeChecked();
+  await expect(hex).toHaveCount(0);
+  expect(await getAccent(".app")).toBe("#354e61");
+});
+
+test("turns through approved recipes and shares checks with the individual reader", async ({ page }, info) => {
+  await openBook(page);
+  const prefix = "Book test " + info.project.name + " " + Date.now();
+  const ids: string[] = [];
+  for (const label of ["Rice", "Beans", "Private draft"]) {
+    await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" }).click();
+    await page.getByRole("link", { name: "Add a recipe" }).click();
+    await page.getByLabel("Recipe name").fill(prefix + " " + label);
+    if (label === "Private draft") {
+      await page.getByRole("button", { name: "Save draft", exact: true }).click();
+      await expect(page.getByText("Draft saved privately.")).toBeVisible();
+      continue;
+    }
+    await page.getByLabel("Ingredients").fill("1 cup water");
+    await page.getByLabel("Method").fill("Simmer with the lid on.");
+    await attach(page, "Add photo");
+    await page.getByRole("button", { name: "Save & preview" }).click();
+    await page.getByRole("button", { name: "Approve this version" }).click();
+    await expect(page).toHaveURL(/#read\//);
+    ids.push(page.url().split("/").at(-1)!);
+  }
+  await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" }).click();
+  await page.getByRole("link", { name: "Open book" }).click();
+  await expect(page.getByRole("heading", { name: "Contents" })).toBeVisible();
+  await expect(page.getByRole("link", { name: prefix + " Private draft" })).toHaveCount(0);
+  await page.getByRole("link", { name: prefix + " Beans" }).click();
+  await expect(page.getByRole("heading", { name: prefix + " Beans" })).toBeVisible();
+  const ingredient = page.getByRole("checkbox", { name: "1 cup water" });
+  await ingredient.check();
+  await page.getByRole("link", { name: "Recipe view", exact: true }).click();
+  await expect(ingredient).toBeChecked();
+  await page.goto("/#book/" + ids[1]);
+  await expect(page.getByRole("heading", { name: prefix + " Beans" })).toBeVisible();
+  const turns = page.getByRole("navigation", { name: "Turn pages" });
+  await expect(turns).toBeVisible();
+  await page.locator(".bound-reader").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("heading", { name: prefix + " Rice" })).toBeVisible();
+  await turns.getByRole("link", { name: /Previous/ }).click();
+  await expect(page.getByRole("heading", { name: prefix + " Beans" })).toBeVisible();
+  const a11y = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(a11y.violations).toEqual([]);
+});
+
+test("previews two colors, follows system appearance, and persists an explicit mode", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openBook(page);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "System", exact: true }).check();
+  await page.getByRole("radio", { name: "Custom", exact: true }).check();
+  await page.getByRole("textbox", { name: "Hex color", exact: true }).fill("#234466");
+  const second = page.getByRole("textbox", { name: "Second hex color", exact: true });
+  await second.fill("#d9af70");
+  await expect(page.locator(".theme-preview")).toHaveAttribute("data-mode", "dark");
+  await page.getByRole("button", { name: "Save appearance" }).click();
+  await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
+  await expect(page.locator(".app")).toHaveAttribute("data-mode", "dark");
+  const a11y = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(a11y.violations).toEqual([]);
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator(".app")).toHaveAttribute("data-mode", "light");
+  await page.getByRole("radio", { name: "Dark", exact: true }).check();
+  await expect(page.locator(".theme-preview")).toHaveAttribute("data-mode", "dark");
+  await page.getByRole("button", { name: "Save appearance" }).click();
+  await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".app")).toHaveAttribute("data-mode", "dark");
+  await expect(second).toHaveValue("#d9af70");
+  await page.getByRole("radio", { name: "Light", exact: true }).check();
+  await expect(page.locator(".theme-preview")).toHaveAttribute("data-mode", "light");
+  await expect(page.locator(".app")).toHaveAttribute("data-mode", "dark");
+  await page.getByRole("radio", { name: "System", exact: true }).check();
+  await page.getByRole("radio", { name: "Ink blue", exact: true }).check();
+  await page.getByRole("button", { name: "Save appearance" }).click();
+  await expect(page.locator(".app")).toHaveAttribute("data-mode", "light");
+});
+
+test("guests can read only the approved snapshot, and revoke stops text and photo access", async ({ page, browser }, info) => {
+  const title = "Guest fixture " + info.project.name + " " + Date.now();
+  await openBook(page);
+  await page.getByRole("link", { name: "Add a recipe" }).click();
+  await page.getByLabel("Recipe name").fill(title);
+  await page.getByLabel("Ingredients").fill("2 tomatoes");
+  await page.getByLabel("Method").fill("Simmer gently.");
+  await page.getByLabel("Source credit").fill("Private family credit fixture");
+  await attach(page, "Add photo");
+  await attach(page, "Attach original card");
+  await page.getByRole("button", { name: "Save & preview" }).click();
+  await page.getByRole("button", { name: "Approve this version" }).click();
+  await expect(page).toHaveURL(/#read\//);
+  await page.getByText("Share recipe", { exact: true }).click();
+  await page.getByRole("button", { name: "Create guest link" }).click();
+  const link = page.getByLabel("Guest link");
+  await expect(link).toBeVisible();
+  const recipeUrl = await link.inputValue();
+  const token = new URL(recipeUrl).pathname.split("/").at(-1)!;
+  const guest = await browser.newContext();
+  try {
+    const reading = await guest.newPage();
+    await reading.goto(recipeUrl);
+    await expect(reading.getByRole("heading", { name: title })).toBeVisible();
+    await expect(reading.getByText("Private family credit fixture")).toHaveCount(0);
+    await expect(reading.getByRole("link", { name: "Edit recipe" })).toHaveCount(0);
+    const image = reading.locator(".reader-hero");
+    await expect(image).toBeVisible();
+    await image.evaluate(node => (node as HTMLImageElement).decode());
+    const guestPhoto = new URL((await image.getAttribute("src"))!, recipeUrl).href;
+    const origin = new URL(recipeUrl).origin;
+    const ownerBook = await (await page.request.get(origin + "/api/book")).json();
+    const saved = ownerBook.recipes.find((entry: {draft: {title: string}}) => entry.draft.title === title);
+    expect((await guest.request.get(origin + "/api/book")).status()).toBe(401);
+    expect((await guest.request.get(origin + "/api/media/" + saved.draft.photos[0].id)).status()).toBe(401);
+    expect((await guest.request.get(origin + "/api/guest/" + token + "/" + saved.draft.source.photo.id)).status()).toBe(404);
+    expect((await guest.request.delete(origin + "/api/shares/" + saved.id)).status()).toBe(401);
+
+    await page.getByRole("link", { name: "Edit recipe", exact: true }).click();
+    await page.getByLabel("Recipe name").fill(title + " revised");
+    await page.getByRole("button", { name: "Save & preview" }).click();
+    await page.getByRole("button", { name: "Approve this version" }).click();
+    await reading.reload();
+    await expect(reading.getByRole("heading", { name: title, exact: true })).toBeVisible();
+
+    await page.getByText("Share recipe", { exact: true }).click();
+    await page.getByRole("button", { name: "Turn off link" }).click();
+    await expect(page.getByText("Link turned off.")).toBeVisible();
+    expect((await guest.request.get(guestPhoto)).status()).toBe(404);
+    await reading.reload();
+    await expect(reading.getByRole("heading", { name: "Share link unavailable" })).toBeVisible();
+
+    await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "Reader view" }).click();
+    await page.getByRole("link", { name: "Open book", exact: true }).click();
+    await page.getByText("Share book", { exact: true }).click();
+    const revokeBook = page.getByRole("button", { name: "Turn off link" });
+    const createBook = page.getByRole("button", { name: "Create guest link" });
+    await expect(revokeBook.or(createBook)).toBeEnabled();
+    if (await revokeBook.isVisible()) await revokeBook.click();
+    await createBook.click();
+    await expect(link).toBeVisible();
+    await reading.goto(await link.inputValue());
+    await reading.getByRole("link", { name: title + " revised", exact: true }).click();
+    await expect(reading.getByRole("heading", { name: title + " revised", exact: true })).toBeVisible();
+    await expect(reading.getByRole("link", { name: "Recipe index" })).toHaveCount(0);
+    const axis = await new AxeBuilder({page:reading}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
+    expect(axis.violations).toEqual([]);
+    await revokeBook.click();
+    await expect(page.getByText("Link turned off.")).toBeVisible();
+  } finally { await guest.close(); }
+});
+
+test("a cooking agent and the browser preserve distinct cooks, original photos and editable feedback", async ({ page, browser }, info) => {
+  const base = info.project.use.baseURL!;
+  const title = "Weeknight ragù " + info.project.name + " " + randomUUID().slice(0, 6);
+  await openBook(page);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Things I avoid").fill("Sweet cooking wine");
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await expect(page.getByText("Cooking preferences saved.")).toBeVisible();
+  const agent = page.getByRole("button", { name: /^(Pair a cooking agent|Replace cooking token)$/ });
+  await agent.click();
+  const tokenField = page.getByLabel("Cooking token", { exact: true });
+  await expect(tokenField).toBeVisible();
+  const headers = { Authorization: "Bearer " + await tokenField.inputValue() };
+  const outside = await browser.newContext();
+  try {
+    const recipeId = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
+    const observation = randomUUID();
+    const capture = await outside.request.post(base + "/api/agent/capture", { headers, multipart: {
+      recipe: JSON.stringify({ requestId: recipeId, title, ingredients: ["250 g pasta"], method: ["Simmer the sauce."] }),
+    } });
+    expect(capture.status()).toBe(201);
+    const upload = await outside.request.post(base + "/api/media", { headers, multipart: {
+      image: { name: "sample.jpg", mimeType: "image/jpeg", buffer: image },
+    } });
+    expect(upload.ok()).toBeTruthy();
+    const photo = { ...await upload.json(), alt: "Sunday blue serving bowl" };
+    expect(photo.original).toMatch(/^source-/);
+    const original = await outside.request.get(base + "/api/media/" + photo.original, { headers });
+    expect(await original.body()).toEqual(image);
+    const firstContent = { recipeId, cookedOn: "2026-12-01", changes: "Omitted wine", notes: "Better with stock", rating: 5, photos: [photo] };
+    for (let retry = 0; retry < 2; retry++) {
+      const cook = await outside.request.put(base + "/api/cooks/" + first, { headers, data: { expectedRevision: 0, content: firstContent } });
+      expect(cook.ok()).toBeTruthy();
+      expect((await cook.json()).revision).toBe(1);
+    }
+    const firstText = "Use stock instead of wine in " + title + ".";
+    const correctedText = "Use unsalted chicken stock in " + title + ".";
+    expect((await outside.request.put(base + "/api/observations/" + observation, { headers,
+      data: { cookId: first, text: firstText } })).ok()).toBeTruthy();
+    expect((await outside.request.put(base + "/api/taste", { headers, data: {} })).status()).toBe(403);
+    expect((await outside.request.post(base + "/api/shares/book", { headers })).status()).toBe(403);
+    await page.getByRole("link", { name: "My recipes", exact: true }).first().click();
+    await page.getByRole("searchbox").fill("Sunday blue serving bowl");
+    const photoResult = page.getByRole("button", { name: "View photo: Sunday blue serving bowl, " + title });
+    await photoResult.click();
+    const preview = page.getByRole("dialog", { name: "Sunday blue serving bowl" });
+    await expect(preview.getByAltText("Sunday blue serving bowl")).toBeVisible();
+    await expect(preview.getByRole("link", { name: "Open full-size photo" })).toHaveAttribute("href", "/api/media/" + photo.original);
+    if (info.project.name === "desktop") {
+      const axis = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+      expect(axis.violations).toEqual([]);
+    }
+    await page.keyboard.press("Escape");
+    await expect(preview).not.toBeVisible();
+    await expect(photoResult).toBeFocused();
+    await page.getByRole("link", { name: title }).click();
+    await page.getByRole("link", { name: "Cook from this draft" }).click();
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(page.getByText("Better with stock")).toBeVisible();
+    await page.getByRole("button", { name: "Log a cook" }).click();
+    await page.getByLabel("How did it turn out?").fill("The pasta was too soft");
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await expect(page.getByRole("article").getByText("The pasta was too soft", { exact: true })).toBeVisible();
+    const freshBook = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(freshBook.cooks.filter((item: { recipeId: string }) => item.recipeId === recipeId)).toHaveLength(2);
+    expect(freshBook.taste.avoids).toBe("Sweet cooking wine");
+    expect(freshBook.observations).toContainEqual({ id: observation, cookId: first, text: firstText });
+    await page.getByRole("link", { name: "Settings" }).click();
+    const observationPath = base + "/api/observations/" + observation;
+    expect((await outside.request.patch(observationPath, { headers, data: { expectedText: firstText, text: correctedText } })).status()).toBe(403);
+    const observationCard = page.getByRole("article").filter({ has: page.getByText(firstText, { exact: true }) });
+    await observationCard.getByText("View cook feedback", { exact: true }).click();
+    await expect(observationCard.getByText("Better with stock", { exact: true })).toBeVisible();
+    await observationCard.getByRole("button", { name: "Edit observation" }).click();
+    await page.getByRole("textbox", { name: "Observation", exact: true }).fill(correctedText);
+    await page.getByRole("button", { name: "Save observation" }).click();
+    await expect(page.getByText("Observation saved.", { exact: true })).toBeVisible();
+    await expect(page.getByText(correctedText, { exact: true })).toBeVisible();
+    const corrected = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(corrected.observations).toContainEqual({ id: observation, cookId: first, text: correctedText });
+    const ownerHeaders = { Origin: base };
+    expect((await page.request.patch(observationPath, { headers: ownerHeaders,
+      data: { expectedText: firstText, text: correctedText } })).status()).toBe(200);
+    expect((await page.request.patch(observationPath, { headers: ownerHeaders,
+      data: { expectedText: firstText, text: "A stale edit" } })).status()).toBe(409);
+    await page.getByRole("article").filter({ has: page.getByText(correctedText, { exact: true }) })
+      .getByRole("button", { name: "Forget observation" }).click();
+    await expect(page.getByText("Observation forgotten.")).toBeVisible();
+    await page.getByRole("button", { name: "Revoke cooking access" }).click();
+    await expect(page.getByText("Cooking token revoked.")).toBeVisible();
+    expect((await outside.request.put(base + "/api/cooks/" + second, { headers,
+      data: { expectedRevision: 0, content: firstContent } })).status()).toBe(401);
+  } finally { await outside.close(); }
+});

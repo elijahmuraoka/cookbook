@@ -1,0 +1,80 @@
+.book-area {
+  position: relative;
+  isolation: isolate;
+}
+
+.book-turn-underlay,
+.book-turn-fold {
+  position: absolute;
+  top: var(--turn-top);
+  left: var(--turn-left);
+  width: var(--turn-width);
+  height: var(--turn-height);
+  pointer-events: none;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.book-turn-underlay {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 15px var(--book-shadow, #33242217);
+}
+
+.book-turn-peek {
+  position: absolute;
+  top: var(--turn-peek-top);
+  width: min(40%, 18rem);
+  padding: clamp(.65rem, 2.4vw, 1.6rem);
+  display: grid;
+  gap: .6rem;
+}
+
+.book-turn-peek .photo {
+  width: 100%;
+  aspect-ratio: 1.4;
+  object-fit: cover;
+}
+
+.book-turn-peek p {
+  font-family: var(--serif, Baskerville, Palatino, serif);
+  font-size: clamp(1.15rem, 3vw, 2.15rem);
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.book-area:not([data-turn]) :is(.book-turn-underlay, .book-turn-fold) { display: none; }
+
+.book-turn-fold { z-index: 2; }
+.book-turn-fold::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--turn-lip);
+  background: linear-gradient(to right, var(--line), var(--field) 40%, var(--paper) 75%, var(--line));
+  box-shadow: 0 0 16px var(--book-shadow, #33242217);
+}
+
+.book-area[data-turn] :is(.book-sheet, .book-cover) {
+  animation: none;
+  position: relative;
+  z-index: 1;
+}
+
+.book-area[data-turn="next"] :is(.book-sheet, .book-cover) { clip-path: inset(0 var(--turn-cut) 0 0 round var(--radius)); }
+.book-area[data-turn="previous"] :is(.book-sheet, .book-cover) { clip-path: inset(0 0 0 var(--turn-cut) round var(--radius)); }
+.book-area[data-turn="next"] .book-turn-fold::before { right: var(--turn-cut); }
+.book-area[data-turn="previous"] .book-turn-fold::before { left: var(--turn-cut); }
+.book-area[data-turn="next"] .book-turn-peek { right: 0; text-align: right; }
+.book-area[data-turn="previous"] .book-turn-peek { left: 0; }
+.book-area[data-grab] :is(.book-sheet, .book-cover) { cursor: grab; }
+.book-area[data-turn] :is(.book-sheet, .book-cover) { cursor: grabbing; user-select: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .book-turn-underlay,
+  .book-turn-fold { display: none; }
+
+  .book-area[data-turn] :is(.book-sheet, .book-cover) { clip-path: none; }
+}

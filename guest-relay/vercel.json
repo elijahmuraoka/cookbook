@@ -1,0 +1,9 @@
+{
+  "framework": null,
+  "rewrites": [
+    { "source": "/share/:token", "destination": "/api/relay?kind=page&token=:token" },
+    { "source": "/api/guest/:token/:photo", "destination": "/api/relay?kind=photo&token=:token&photo=:photo" },
+    { "source": "/api/guest/:token", "destination": "/api/relay?kind=entry&token=:token" },
+    { "source": "/_next/static/:asset*", "destination": "/api/relay?kind=asset&asset=:asset*" }
+  ]
+}
