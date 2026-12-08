@@ -55,14 +55,59 @@ function showTurn(book: HTMLDivElement, progress: number) {
   // A leaf's projected edge travels with the pointer instead of rotating at
   // a constant rate on screen. Clamp at the two flat positions.
   const angle = Math.acos(1 - 2 * fraction);
+  book.style.setProperty("--turn-shade", Math.sin(angle).toFixed(3));
   book.style.setProperty("--turn-angle", (book.dataset.turn === "next" ? -angle : angle) + "rad");
 }
 
-export default function BookBrowser({ book, id, checks, rememberChecks, go, mediaBase, share }: {
+// Freeze only the paper that can actually be seen. Position visible fragments
+// where the browser laid them out, including sticky headings and list numbers.
+function copyVisiblePaper(sheet: HTMLElement, bounds: DOMRect, top: number, bottom: number) {
+  const containers = ".book-sheet, .book-cover, .cooking, .cooking > section, .ingredients, .method, .reader-gallery, .reader-gallery > div";
+  function copyPart(element: HTMLElement, rect: DOMRect): HTMLElement {
+    const split = element.matches(containers);
+    const copy = element.cloneNode(!split) as HTMLElement;
+    if (split) {
+      for (const child of element.children) {
+        if (!(child instanceof HTMLElement)) continue;
+        const box = child.getBoundingClientRect();
+        if (box.bottom <= top || box.top >= bottom || !box.height) continue;
+        const fragment = child.matches(containers);
+        const part = copyPart(child, box);
+        const partTop = fragment ? Math.max(box.top, top) : box.top;
+        Object.assign(part.style, {
+          position: "absolute", margin: "0", right: "auto", bottom: "auto",
+          left: (box.left - rect.left - element.clientLeft) + "px",
+          top: (partTop - Math.max(rect.top, top) - (rect.top >= top ? element.clientTop : 0)) + "px",
+          width: box.width + "px", height: (fragment ? Math.min(box.bottom, bottom) - partTop : box.height) + "px",
+        });
+        if (child instanceof HTMLLIElement && element instanceof HTMLOListElement) {
+          (part as HTMLLIElement).value = Array.prototype.indexOf.call(element.children, child) + element.start;
+        }
+        copy.append(part);
+      }
+    }
+    return copy;
+  }
+  const copy = copyPart(sheet, bounds);
+  copy.classList.add("turn-face-content");
+  copy.removeAttribute("id");
+  for (const element of copy.querySelectorAll("[id]")) element.removeAttribute("id");
+  return copy;
+}
+
+type BookProps = {
   book: Pick<BookView, "settings"> & { recipes: (Pick<OwnerRecipe, "id" | "published"> & Partial<Pick<OwnerRecipe, "draft" | "revision">>)[] };
   id?: string; checks: Record<string, number[]>; mediaBase?: string; share?: React.ReactNode;
   rememberChecks: (key: string, checked: number[]) => void; go: (route: string) => void;
-}) {
+};
+
+// A new route gets a new leaf in the same React commit that removes the old
+// animation. A finishing frame can safely stay visible while the hash updates.
+export default function BookBrowser(props: BookProps) {
+  return <BookPage key={props.id ?? "cover"} {...props} />;
+}
+
+function BookPage({ book, id, checks, rememberChecks, go, mediaBase, share }: BookProps) {
   const entries = book.recipes.flatMap(recipe => {
     if (recipe.published) return [{ id: recipe.id, content: recipe.published.content, revision: recipe.published.revision, privateDraft: false }];
     const draft = recipe.draft;
@@ -86,7 +131,7 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
     if (animation.current !== null) cancelAnimationFrame(animation.current);
     animation.current = null;
     gesture.current = null;
-  }, [id]);
+  }, []);
 
   useEffect(() => {
     function keyTurn(event: KeyboardEvent) {
@@ -113,21 +158,19 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
   }
 
   function prepareSheet(book: HTMLDivElement, sheet: HTMLElement) {
-    book.style.setProperty("--turn-top", sheet.offsetTop + "px");
+    const bounds = sheet.getBoundingClientRect();
+    const clippedTop = Math.max(0, -bounds.top);
+    const visibleHeight = Math.max(1, Math.min(bounds.bottom, window.innerHeight) - Math.max(0, bounds.top));
+    book.style.setProperty("--turn-top", (sheet.offsetTop + clippedTop) + "px");
     book.style.setProperty("--turn-left", sheet.offsetLeft + "px");
     book.style.setProperty("--turn-width", sheet.offsetWidth + "px");
-    book.style.setProperty("--turn-height", sheet.offsetHeight + "px");
-    book.style.setProperty("--turn-preview-top", Math.max(0, -sheet.getBoundingClientRect().top) + "px");
+    book.style.setProperty("--turn-height", visibleHeight + "px");
   }
 
   function liftSheet(book: HTMLDivElement, sheet: HTMLElement, direction: TurnDirection, single: boolean) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // Keep the reader and its controls live underneath an inert copy of the leaf.
-    const copy = sheet.cloneNode(true) as HTMLElement;
-    copy.classList.add("turn-face-content");
-    copy.removeAttribute("id");
-    for (const element of copy.querySelectorAll("[id]")) element.removeAttribute("id");
-    front.current?.replaceChildren(copy);
+    const bounds = sheet.getBoundingClientRect();
+    front.current?.replaceChildren(copyVisiblePaper(sheet, bounds, Math.max(0, bounds.top), Math.min(window.innerHeight, bounds.bottom)));
     book.toggleAttribute("data-single", single);
     setPreview(direction);
     book.dataset.turn = direction;
@@ -136,13 +179,7 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
 
   function beginTurn(event: PointerEvent<HTMLDivElement>) {
     const book = event.currentTarget;
-    if (!event.isPrimary) {
-      gesture.current = null;
-      clearTurn(book);
-      return;
-    }
-    if (event.button !== 0 || hasModifier(event)) return;
-    draggedGrip.current = false;
+    if (!event.isPrimary || event.button !== 0 || hasModifier(event) || book.hasAttribute("data-landed")) return;
     const grip = gripUnderPointer(event.target);
     const sheet = pageUnderPointer(event);
     if (!sheet) return;
@@ -152,10 +189,14 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
     if (event.pointerType === "mouse" && !(direction === "next" ? next : direction === "previous" ? previous : undefined)) return;
 
     const catching = animation.current !== null && book.dataset.turn === direction;
+    // Only an explicit grip or mouse edge can catch a settling leaf. A fresh
+    // touch on the paper remains available for normal vertical scrolling.
+    if (animation.current !== null && !catching) return;
+    draggedGrip.current = false;
     if (catching) {
       cancelAnimationFrame(animation.current!);
       animation.current = null;
-    } else clearTurn(book);
+    }
     const now = performance.now();
     const initial = catching ? progress.current : 0;
     const single = matchMedia("(max-width: 760px)").matches || sheet.classList.contains("book-cover");
@@ -248,8 +289,12 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
       if (seconds < .43 && (seconds < .075 || Math.abs(offset) > .003)) {
         animation.current = requestAnimationFrame(settle);
       } else {
-        clearTurn(book);
-        if (route) go(route);
+        animation.current = null;
+        if (route) {
+          showTurn(book, 1);
+          book.dataset.landed = "";
+          go(route);
+        } else clearTurn(book);
       }
     }
     animation.current = requestAnimationFrame(settle);
@@ -265,6 +310,7 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
     const book = sheet?.closest<HTMLDivElement>(".book-area");
     if (!book || !sheet || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     event.preventDefault();
+    if (book.hasAttribute("data-landed") || animation.current !== null) return;
     clearTurn(book);
     prepareSheet(book, sheet);
     liftSheet(book, sheet, direction, matchMedia("(max-width: 760px)").matches || sheet.classList.contains("book-cover"));
@@ -282,31 +328,46 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
       <span aria-hidden="true" className="grip-fold" />{label}
     </a>;
   }
-  const handles = (previous || next) && <nav className="book-grips" aria-label="Page corners">
-    {previous && grip("previous", previous, index === 0 ? "Cover" : "Previous page")}
-    <span className="grip-hint" aria-hidden="true"><span>Click or drag a corner</span><span>Swipe to turn</span></span>
-    {next && grip("next", next, entry ? "Next page" : "Start reading")}
-  </nav>;
-
+  function corners(at: number) {
+    const before = at === 0 ? "#book" : entries[at - 1] && bookUrl(entries[at - 1].id);
+    const after = entries[at + 1] && bookUrl(entries[at + 1].id);
+    return (before || after) && <nav className="book-grips" aria-label="Page corners">
+      {before && grip("previous", before, at === 0 ? "Cover" : "Previous page")}
+      <span className="grip-hint" aria-hidden="true"><span>Click or drag a corner</span><span>Swipe to turn</span></span>
+      {after && grip("next", after, at === -1 ? "Start reading" : "Next page")}
+    </nav>;
+  }
+  const handles = corners(index);
   const firstCover = entries.map(item => coverOf(item.content)).find(Boolean);
   const key = entry && entry.id + ":" + entry.revision;
-  const turnEntry = preview === "next" ? entries[index + 1] : entries[index - 1];
-  const turnCover = turnEntry ? coverOf(turnEntry.content) : firstCover;
-  return <div className="book-area" key={id ?? "cover"}
+  const incomingIndex = index + (preview === "next" ? 1 : -1);
+  const incoming = entries[incomingIndex];
+  const cover = (at: number) => <section className="book-cover">
+    {corners(at)}
+    <div className="cover-copy"><h1>{book.settings.name}</h1>
+      {!entries.length && <p className="quiet">Approved recipes will appear here.</p>}
+    </div>
+    {firstCover && <Photo photo={firstCover} className="cover-photo" mediaBase={mediaBase} eager />}
+  </section>;
+  // Both faces show complementary halves of the destination's actual reader.
+  // Only the first screenful is needed while the destination comes into view.
+  const lineLimit = preview ? Math.ceil(window.innerHeight / 20) + 1 : 0;
+  const destination = preview && <div className="turn-destination">
+    {incoming ? <RecipeReader inertPaper content={{ ...incoming.content,
+      ingredients: incoming.content.ingredients.slice(0, lineLimit), method: incoming.content.method.slice(0, lineLimit),
+    }} privateDraft={incoming.privateDraft} mediaBase={mediaBase} savedChecks={checks[incoming.id + ":" + incoming.revision]}
+      pageHandles={corners(incomingIndex)} pageTurns={<></>} /> : cover(-1)}
+  </div>;
+  return <div className="book-area"
     onPointerDown={beginTurn} onPointerMove={trackTurn} onPointerUp={endTurn}
     onPointerCancel={event => endTurn(event, true)}
     onLostPointerCapture={event => endTurn(event, true)}
     onPointerLeave={event => { delete event.currentTarget.dataset.grab; }}>
     <div aria-hidden="true" inert className="book-motion">
-      <div className="book-turn-underlay">
-        {preview && <div className="book-turn-peek">
-          {turnCover && <Photo photo={turnCover} className="photo" mediaBase={mediaBase} decorative />}
-          <p>{turnEntry?.content.title ?? book.settings.name}</p>
-        </div>}
-      </div>
+      <div className="book-turn-underlay">{destination}</div>
       <div className="book-turn-leaf">
         <div className="book-turn-front" ref={front} />
-        <div className="book-turn-back" />
+        <div className="book-turn-back">{destination}</div>
       </div>
     </div>
     {entry && key ? <RecipeReader key={key} content={entry.content} backHref="#book" backLabel="Book contents" privateDraft={entry.privateDraft}
@@ -320,14 +381,7 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
       </nav>} /> : <main className="shell book-home" tabIndex={-1}>
       {!mediaBase && <a className="back" href="#reader">← Recipe index</a>}
       {share}
-      <section className="book-cover">
-        {handles}
-        <div className="cover-copy">
-          <h1>{book.settings.name}</h1>
-          {!next && <p className="quiet">Approved recipes will appear here.</p>}
-        </div>
-        {firstCover && <Photo photo={firstCover} className="cover-photo" mediaBase={mediaBase} eager />}
-      </section>
+      {cover(-1)}
       {entries.length > 0 && <section className="book-contents" aria-labelledby="contents-heading">
         <h2 id="contents-heading">Contents</h2>
         <ol>{entries.map(recipe => <li key={recipe.id}>

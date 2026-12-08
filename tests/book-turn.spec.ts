@@ -27,12 +27,21 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
     const content = {
       title, summary: "Bring to the table just before serving.", yield: "4", duration: "20 min",
       ingredients: ["1 lb tomatoes"],
-      method: Array.from({ length: 22 }, (_, i) => `Step ${i + 1}. Mix gently, then taste before seasoning.`),
+      method: Array.from({ length: 90 }, (_, i) => `Step ${i + 1}. Mix gently, then taste before seasoning.`),
       photos: [photo], cover: photo.id, source: { credit: "", note: "", photo: null },
     };
     expect((await request.put(base, { headers, data: { expectedRevision: 0, content } })).ok()).toBe(true);
     expect((await request.post(base + "/approve", { headers, data: { expectedRevision: 1 } })).ok()).toBe(true);
   }
+  await page.addInitScript(() => {
+    window.addEventListener("hashchange", event => {
+      if (!document.documentElement.hasAttribute("data-hold-turn-route")) return;
+      delete document.documentElement.dataset.holdTurnRoute;
+      event.stopImmediatePropagation();
+      const release = new HashChangeEvent("hashchange", { oldURL: event.oldURL, newURL: event.newURL });
+      requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(release)));
+    }, { capture: true });
+  });
   await page.goto("/");
   await page.getByRole("link", { name: "Open book", exact: true }).click();
   const corners = page.getByRole("navigation", { name: "Page corners" });
@@ -40,6 +49,7 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
   await expect(startReading).toBeInViewport();
   await expect(corners.getByText(info.project.name === "desktop" ? "Click or drag a corner" : "Swipe to turn")).toBeVisible();
   await expect(startReading).toHaveAttribute("href", "#book/" + currentId);
+  if (process.env.COOKBOOK_TURN_EVIDENCE) await page.screenshot({ path: info.outputPath("book-cover.png") });
   if (info.project.name === "desktop") {
     for (const openInTab of [
       () => startReading.click({ button: "middle" }),
@@ -72,6 +82,26 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
   const paperMark = () => page.locator('.book-turn-front [data-page-grip="next"] .grip-fold')
     .evaluate(element => { const r = element.getBoundingClientRect(); return r.left + r.width / 2; });
 
+  // Hold the real hash-change handoff briefly so we sample what a user could
+  // see on a slower render between a finished turn and the next reader commit.
+  async function watchHandoff() {
+    await page.evaluate(() => {
+      document.documentElement.dataset.holdTurnRoute = "";
+      const frames: { turning: boolean; landed: boolean; incoming: string | null }[] = [];
+      Object.assign(window, { turnFrames: frames });
+      function sample() {
+        const area = document.querySelector<HTMLElement>(".book-area");
+        if (!area || !area.querySelector(":scope > .bound-reader h1")?.textContent?.includes("Tomatoes with basil")) return;
+        if (area.hasAttribute("data-turn") || frames.length) {
+          frames.push({ turning: area.hasAttribute("data-turn"), landed: area.hasAttribute("data-landed"),
+            incoming: area.querySelector(".book-turn-underlay .recipe-intro h1")?.textContent ?? null });
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+  }
+
   if (info.project.name === "desktop") {
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -82,21 +112,48 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
     expect(Math.abs(await paperMark() - (x - 55))).toBeLessThan(4);
     await page.mouse.move(x - 250, y, { steps: 5 });
     expect(await angle()).toBeGreaterThan(firstAngle);
-    if (process.env.COOKBOOK_TURN_EVIDENCE) await page.screenshot({ path: info.outputPath("page-in-hand.png") });
+    if (process.env.COOKBOOK_TURN_EVIDENCE) {
+      await page.screenshot({ path: info.outputPath("page-in-hand.png") });
+      const paper = await page.locator(".book-area > .bound-reader .book-sheet").boundingBox();
+      await page.mouse.move(x - paper!.width * .78, y, { steps: 6 });
+      await page.screenshot({ path: info.outputPath("page-back.png") });
+    }
     await page.mouse.move(x - 12, y, { steps: 5 });
     await page.mouse.up();
     await expect(book).not.toHaveAttribute("data-turn", /.+/);
     await expect(page.getByRole("heading", { name: "Tomatoes with basil" })).toBeVisible();
 
-    await page.mouse.move(x, y);
+    // A long recipe keeps the moving surface limited to visible content,
+    // including when the reader picks it up halfway through the method.
+    await page.evaluate(() => window.scrollTo(0, 1600));
+    const sheet = page.locator(".book-area > .bound-reader .book-sheet");
+    const edge = await sheet.boundingBox();
+    if (!edge) throw new Error("Missing recipe paper.");
+    await page.mouse.move(edge.x + edge.width - 8, 240);
     await page.mouse.down();
-    await page.mouse.move(x - 250, y, { steps: 7 });
+    await page.mouse.move(edge.x + edge.width - 62, 240, { steps: 3 });
+    await expect(book).toHaveAttribute("data-turn", "next");
+    expect(await page.locator(".book-turn-front .method > li").count()).toBeGreaterThan(0);
+    expect(await page.locator(".book-turn-front .method > li").count()).toBeLessThan(45);
+    expect((await page.locator(".book-turn-leaf").boundingBox())!.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
+    await page.mouse.up();
+    await expect(book).not.toHaveAttribute("data-turn", /.+/);
+    await nextGrip.scrollIntoViewIfNeeded();
+    const newMark = await nextGrip.locator(".grip-fold").boundingBox();
+    if (!newMark) throw new Error("Missing next-page grip after scroll.");
+    const gripX = newMark.x + newMark.width / 2;
+    const gripY = newMark.y + newMark.height / 2;
+    await watchHandoff();
+    await page.mouse.move(gripX, gripY);
+    await page.mouse.down();
+    await page.mouse.move(gripX - 250, gripY, { steps: 7 });
     await page.mouse.up();
   } else {
     const session = await page.context().newCDPSession(page);
     const touch = async (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) => {
       await session.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
     };
+    await watchHandoff();
     await touch("touchStart", x, y);
     await touch("touchMove", x - 46, y);
     await expect(book).toHaveAttribute("data-turn", "next");
@@ -107,18 +164,39 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
       await writeFile(info.outputPath("page-in-hand.png"), Buffer.from(data, "base64"));
     }
     await touch("touchEnd");
-    await expect(page.getByRole("heading", { name: "Apple tart" })).toBeVisible();
-
-    await touch("touchStart", x, y + 260);
-    await touch("touchMove", x, y + 210);
-    await touch("touchMove", x, y + 108);
+    // An unrelated touch on the paper must not reverse a committed swipe.
+    await touch("touchStart", x - 82, y + 122);
     await touch("touchEnd");
+    await expect(page.locator(".book-area > .bound-reader h1")).toHaveText("Apple tart");
+    await expect(book).not.toHaveAttribute("data-turn", /.+/);
+
+    // Scroll the destination from the body of its real page. Use paced moves
+    // so Chrome receives a finger stroke, including a resting finger before
+    // lift, independently of the CDP transport's speed.
+    const viewport = page.viewportSize()!;
+    const scrollX = viewport.width / 2;
+    const scrollY = viewport.height * .7;
+    const nextFrame = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    await touch("touchStart", scrollX, scrollY);
+    for (let offset = 32; offset <= 192; offset += 32) {
+      await touch("touchMove", scrollX, scrollY - offset);
+      await nextFrame();
+    }
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
+    await nextFrame();
+    await touch("touchEnd");
+    await nextFrame();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
     await expect(book).not.toHaveAttribute("data-turn", /.+/);
   }
 
   await expect(page).toHaveURL(/#book\//);
   await expect(page.getByRole("heading", { name: "Apple tart" })).toBeVisible();
+  const frames = await page.evaluate(() => (window as Window & { turnFrames?: {
+    turning: boolean; landed: boolean; incoming: string | null;
+  }[] }).turnFrames ?? []);
+  expect(frames.some(frame => frame.landed && frame.incoming === "Apple tart")).toBe(true);
+  expect(frames.every(frame => frame.turning)).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(".bound-reader").focus();
   await page.keyboard.press("ArrowLeft");
