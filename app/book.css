@@ -178,3 +178,8 @@
     opacity: 1 !important;
   }
 }
+
+.private-draft { font: 500 .85rem/1.45 system-ui, sans-serif; color: var(--muted); }
+.recipe-intro > .private-draft { margin: 0 0 .5rem; }
+.book-contents a { justify-content: space-between; gap: .75rem; }
+.book-contents .private-draft { flex: none; }

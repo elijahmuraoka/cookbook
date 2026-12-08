@@ -590,7 +590,7 @@ test("turns through approved recipes and shares checks with the individual reade
   await openBook(page);
   const prefix = "Book test " + info.project.name + " " + Date.now();
   const ids: string[] = [];
-  for (const label of ["Rice", "Beans", "Private draft"]) {
+  for (const label of ["Rice", "Beans", "Soup", "Private draft"]) {
     await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" }).click();
     await page.getByRole("link", { name: "Add a recipe" }).click();
     await page.getByLabel("Recipe name").fill(prefix + " " + label);
@@ -602,6 +602,11 @@ test("turns through approved recipes and shares checks with the individual reade
     await openIngredientsStep(page);
     await page.getByLabel("Ingredients").fill("1 cup water");
     await page.getByLabel("Method").fill("Simmer with the lid on.");
+    if (label === "Soup") {
+      await page.getByRole("button", { name: "Save draft", exact: true }).click();
+      await expect(page.getByText("Draft saved privately.")).toBeVisible();
+      continue;
+    }
     await openRecipeExtras(page);
     await attach(page, "Add photo");
     await page.getByRole("button", { name: "Save & preview" }).click();
@@ -613,6 +618,11 @@ test("turns through approved recipes and shares checks with the individual reade
   await page.getByRole("link", { name: "Open book" }).click();
   await expect(page.getByRole("heading", { name: "Contents" })).toBeVisible();
   await expect(page.getByRole("link", { name: prefix + " Private draft" })).toHaveCount(0);
+  const draftLink = page.getByRole("link", { name: prefix + " Soup Private draft" });
+  await draftLink.click();
+  await expect(page.getByRole("heading", { name: prefix + " Soup" })).toBeVisible();
+  await expect(page.locator(".recipe-intro").getByText("Private draft", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Book contents" }).click();
   await page.getByRole("link", { name: prefix + " Beans" }).click();
   await expect(page.getByRole("heading", { name: prefix + " Beans" })).toBeVisible();
   const ingredient = page.getByRole("checkbox", { name: "1 cup water" });

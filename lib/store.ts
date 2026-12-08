@@ -1,5 +1,5 @@
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
-import { mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { emptyBook, RequestError, type Book } from "./model";
@@ -17,9 +17,22 @@ async function readDisk(directory: string, key: string): Promise<Buffer | null> 
   try {
     return await readFile(join(directory, key));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      // A new book has no index yet. A disconnected drive has no root either.
+      if (!(await stat(directory).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      }))?.isDirectory()) throw new Error("Cookbook storage is unavailable. Check the configured data directory.");
+      return null;
+    }
     throw error;
   }
+}
+
+// Create only a child of an existing directory. Never recreate the configured mount.
+async function ensureChildDirectory(directory: string): Promise<void> {
+  await mkdir(directory, { mode: 0o700 }).catch(error => {
+    if (error.code !== "EEXIST") throw error;
+  });
 }
 
 function digest(bytes: Buffer): string {
@@ -45,7 +58,7 @@ async function writeBook(book: Book, etag: string | null): Promise<boolean> {
   const directory = diskDirectory();
   if (directory) {
     const base = join(directory, "cookbook");
-    await mkdir(base, { recursive: true });
+    await ensureChildDirectory(base);
     const lock = join(base, ".write-lock");
     try { await mkdir(lock, { mode: 0o700 }); }
     catch (error) {
@@ -94,7 +107,8 @@ export async function writeMedia(id: string, bytes: Buffer, mime: string): Promi
     const existing = await readDisk(directory, mediaPath(id));
     if (existing?.equals(bytes)) return;
     const mediaDirectory = join(directory, "cookbook/media");
-    await mkdir(mediaDirectory, { recursive: true });
+    await ensureChildDirectory(join(directory, "cookbook"));
+    await ensureChildDirectory(mediaDirectory);
     const temporary = join(mediaDirectory, randomUUID() + ".tmp");
     try {
       await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });

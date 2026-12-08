@@ -243,7 +243,7 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
 
   const mediaFields = <aside className="editor-side">
     <section aria-labelledby="dish-photos">
-      <h2 id="dish-photos">Dish photos</h2><p className="quiet">Choose a cover for the reader’s recipe card.</p>
+      <h2 id="dish-photos">Dish photos</h2><p className="quiet">You can cook from a draft without a photo. Choose a cover when you’re ready to approve the recipe.</p>
       <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden onChange={selected} />
       <div className="media-grid">{draft.photos.map((photo, index) =>
         <figure key={photo.id} className="media-item">

@@ -309,7 +309,7 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
         <div className="book-turn-back" />
       </div>
     </div>
-    {entry && key ? <RecipeReader key={key} content={entry.content} backHref="#book" backLabel="Book contents"
+    {entry && key ? <RecipeReader key={key} content={entry.content} backHref="#book" backLabel="Book contents" privateDraft={entry.privateDraft}
       actionHref={mediaBase ? undefined : (entry.privateDraft ? "#cook/" : "#read/") + entry.id} actionLabel="Recipe view" mediaBase={mediaBase} savedChecks={checks[key] ?? []}
       onChecked={list => rememberChecks(key, list)}
       pageHandles={handles}
@@ -331,7 +331,7 @@ export default function BookBrowser({ book, id, checks, rememberChecks, go, medi
       {entries.length > 0 && <section className="book-contents" aria-labelledby="contents-heading">
         <h2 id="contents-heading">Contents</h2>
         <ol>{entries.map(recipe => <li key={recipe.id}>
-          <a href={bookUrl(recipe.id)}>{recipe.content.title}</a>
+          <a href={bookUrl(recipe.id)}>{recipe.content.title}{recipe.privateDraft && <span className="private-draft">Private draft</span>}</a>
         </li>)}</ol>
       </section>}
     </main>}

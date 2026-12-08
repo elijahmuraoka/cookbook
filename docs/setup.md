@@ -72,7 +72,7 @@ Set `COOKBOOK_GUEST_ORIGIN` on the owner app to the relay's HTTPS origin and dep
 
 The portable backup is a private directory. It includes the collection, approved editions, originals, cook history, and preference data. Re-pair any agent and create fresh share links after restoring. Keep a backup outside both the source data directory and the destination data directory.
 
-Stop editing while taking a release backup. Use a new archive directory and restore to a new data directory:
+A backup requires a saved cookbook. If the directory or collection is missing, verify the source path and reconnect its disk before retrying. Stop editing while taking a release backup. Use a new archive directory and restore to a new data directory:
 
 ```sh
 bun scripts/backup.ts export /path/to/private-backup --disk "$HOME/cookbook-data"

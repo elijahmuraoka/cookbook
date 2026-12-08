@@ -318,8 +318,8 @@ function recipeSteps(lines: string[]) {
   return steps;
 }
 
-export function RecipeReader({ content, backHref, backLabel, preview = false, approval, actionHref, actionLabel = "Edit recipe", savedChecks, onChecked, pageTurns, pageHandles, mediaBase, share, journal }: {
-  content: ReaderContent; backHref?: string; backLabel?: string; preview?: boolean;
+export function RecipeReader({ content, backHref, backLabel, preview = false, approval, actionHref, actionLabel = "Edit recipe", privateDraft, savedChecks, onChecked, pageTurns, pageHandles, mediaBase, share, journal }: {
+  content: ReaderContent; backHref?: string; backLabel?: string; preview?: boolean; privateDraft?: boolean;
   approval?: React.ReactNode; actionHref?: string; actionLabel?: string; savedChecks?: number[];
   pageTurns?: React.ReactNode; pageHandles?: React.ReactNode; share?: React.ReactNode; mediaBase?: string; journal?: React.ReactNode;
   onChecked?: (checked: number[]) => void;
@@ -346,6 +346,7 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
     {pageHandles}
     <header className={"recipe-spread" + (cover ? " with-cover" : "")}>
       <div className="recipe-intro">
+        {privateDraft && <p className="private-draft">Private draft</p>}
         <h1>{content.title}</h1>
         {(content.duration || content.yield) && <dl className="facts">
           {content.duration && <div><dt>Time</dt><dd>{content.duration}</dd></div>}
