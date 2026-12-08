@@ -42,11 +42,27 @@ const guideSteps = [
   { name: "Finishing touches", question: "Anything to add?" },
 ];
 
+// Only the step number is device-local. The saved recipe lives on the server.
+function rememberGuide(id: string, step: number | null) {
+  try {
+    if (step === null) localStorage.removeItem("recipe-guide/" + id);
+    else localStorage.setItem("recipe-guide/" + id, String(step));
+  } catch { /* The full editor also works when browser storage is unavailable. */ }
+}
+
+function savedGuide(id: string): number | null {
+  try {
+    const value = localStorage.getItem("recipe-guide/" + id);
+    if (value !== null && guideSteps[Number(value)]) return Number(value);
+  } catch { /* The browser may disallow persistent preferences. */ }
+  return null;
+}
+
 export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, journal }: {
   recipe?: OwnerRecipe; id: string; onSaved: (recipe: OwnerRecipe) => void;
   onDirty: (dirty: boolean) => void; onExpired: () => void; go: (hash: string) => void; journal?: React.ReactNode;
 }) {
-  const [step, setStep] = useState<number | null>(recipe ? null : 0);
+  const [step, setStep] = useState<number | null>(() => !recipe ? 0 : recipe.published ? null : savedGuide(id));
   const guided = step !== null;
   const lastStep = guideSteps.length - 1;
   const stepHeading = useRef<HTMLHeadingElement>(null);
@@ -154,6 +170,7 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
       setRemovedSource(null);
       setIngredients(result.draft.ingredients.join("\n"));
       setMethod(result.draft.method.join("\n"));
+      rememberGuide(id, preview || !guided ? null : Math.max(1, step));
       onSaved(result);
       onDirty(false);
       if (preview) go("#preview/" + id);
@@ -244,7 +261,6 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
   const mediaFields = <aside className="editor-side">
     <section aria-labelledby="dish-photos">
       <h2 id="dish-photos">Dish photos</h2><p className="quiet">You can cook from a draft without a photo. Choose a cover when you’re ready to approve the recipe.</p>
-      <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden onChange={selected} />
       <div className="media-grid">{draft.photos.map((photo, index) =>
         <figure key={photo.id} className="media-item">
           <Photo photo={photo} />
@@ -316,6 +332,14 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
     <div className="recipe-links">
       <a href="#library" className="back">← My recipes</a>
       {!guided && recipe && !recipe.published && <a href={"#cook/" + id} className="back">Cook from this draft</a>}
+      {recipe && !recipe.published && <button type="button" className="text-button" disabled={!!busy}
+        onClick={() => {
+          if (guided) { rememberGuide(id, null); setStep(null); }
+          else {
+            const next = !draft.yield && !draft.duration ? 1 : !ingredients.trim() || !method.trim() ? 2 : lastStep;
+            rememberGuide(id, next); moveTo(next);
+          }
+        }}>{guided ? "Show all fields" : "Edit step by step"}</button>}
       {!guided && recipe?.published && <a href={"#read/" + recipe.id} className="back">Open reader version</a>}
     </div>
     {guided ? <header className="guide-heading">
@@ -325,12 +349,13 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
       <h1 ref={stepHeading} tabIndex={-1} aria-describedby="guide-position">{guideSteps[step].question}</h1>
       {step === 0 && <p className="quiet">A recipe name is enough to start. Add the rest when you have it.</p>}
       {step === 1 && <p className="quiet">Add what you know. You can fill in the rest later.</p>}
-      {step === lastStep && <p className="quiet">These details are optional.</p>}
+      {step === lastStep && <p className="quiet">Save a private draft at any time. Add a cover photo to approve it for readers.</p>}
     </header> : <div className="page-lead">
       <h1>{recipe?.draft.title || "Add a recipe"}</h1>
       {recipe?.fromAgent && <p className="quiet">Draft from agent</p>}
     </div>}
     <form onSubmit={save}>
+      <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden onChange={selected} />
     <fieldset className="editor" disabled={busy === "save"}>
       <section className="editor-main" aria-label="Recipe details">
         {(!guided || step === 0) && <label className="field">Recipe name<input ref={recipeName} required maxLength={140}
@@ -338,6 +363,12 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
             if (!draft.title.trim()) setError("");
             update({ title: e.target.value });
           }} /></label>}
+        {guided && step === 0 && <div className="early-source">
+          {draft.source.photo && <Photo photo={draft.source.photo} className="card-thumbnail" />}
+          <button type="button" className="text-button" disabled={!!busy} onClick={() => choose("source")}>
+            {draft.source.photo ? "Replace original recipe card" : "Attach an original recipe card"}
+          </button>
+        </div>}
         {!guided && descriptionField}
         {(!guided || step === 1) && <div className="paired-fields">
           {guided ? yieldField : timeField}

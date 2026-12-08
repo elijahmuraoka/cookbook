@@ -3,6 +3,7 @@
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --serif: Baskerville, "Palatino Linotype", Palatino, Georgia, serif;
   --radius: 9px;
+  --focus-ring: #345b72; --error-ink: #923327;
 }
 :root, [data-theme="terracotta"], [data-theme="olive"], [data-theme="blueberry"] {
   --paper: #f4f4ee; --field: #fdfdf8; --ink: #222724; --muted: #555b55;
@@ -31,7 +32,7 @@ button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 button:disabled { cursor: default; opacity: .68; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 4px; }
 main[tabindex="-1"]:focus, .cooking section[tabindex="-1"]:focus { outline: none; }
 input, textarea, button, a, summary { scroll-margin-block: 1rem 6rem; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
@@ -67,7 +68,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .quiet { color: var(--muted); font-size: .9rem; }
 .notice { color: var(--muted); margin-block: .55rem; font-size: .93rem; }
 .notice:empty { margin: 0; }
-.notice.error { color: var(--strong); font-weight: 550; }
+.field [aria-invalid="true"] { border-color: var(--error-ink); }
+.notice.error { color: var(--error-ink); font-weight: 550; }
 .route-error { display: flex; gap: .8rem; align-items: center; border-bottom: 1px solid var(--line); }
 .gate { width: min(100% - 2.25rem, 31rem); padding: clamp(4rem, 14vh, 10rem) 0 4rem; margin: auto; }
 .gate h1 { font-size: clamp(3.1rem, 8vw, 5rem); }
@@ -89,7 +91,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .search-icon::after { content: ""; position: absolute; right: -.27rem; bottom: -.13rem; width: .4rem; border-top: 1.5px solid var(--accent); transform: rotate(45deg); }
 .search input { width: 100%; min-width: 0; padding: .55rem .25rem; border: 0; color: var(--ink); background: none; }
 .search input::-webkit-search-cancel-button { appearance: none; }
-.search:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .search input:focus-visible { outline: none; }
 .search-clear { flex: 0 0 44px; min-height: 44px; border: 0; background: none; color: var(--accent); font-size: 1.45rem; }
 .photo-results { padding-block: 1.5rem; border-bottom: 1px solid var(--line); }
@@ -189,12 +191,12 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 .settings-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); align-items: start; gap: 1.4rem 3rem; }
 .appearance fieldset { border: 0; padding: 0; min-width: 0; margin: 0 0 1.35rem; }
 .appearance legend { font-weight: 650; font-size: .94rem; padding: 0; }
-.palette-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .45rem; margin-top: .5rem; }
+.palette-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr)); gap: .45rem; margin-top: .5rem; }
 .theme-row { min-height: 46px; display: flex; align-items: center; gap: .5rem; padding: .3rem .6rem; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
 .theme-row:has(:checked) { border-color: var(--accent); background: var(--panel); }
 .theme-row input { width: 17px; height: 17px; margin: 0; flex: none; }
 .swatches { margin-left: auto; display: flex; gap: .2rem; }
-.swatches span { width: .6rem; height: .6rem; border-radius: 50%; border: 1px solid var(--border); background: var(--paper); }
+.swatches span { width: .85rem; height: .85rem; border-radius: 50%; border: 1px solid var(--border); background: var(--paper); }
 .swatches span:nth-child(2) { background: var(--ink); }
 .swatches span:nth-child(3) { background: var(--accent); }
 .accent-controls { display: grid; grid-template-columns: 6rem minmax(0, 9rem); gap: .3rem 1rem; padding-top: .9rem; }
@@ -219,7 +221,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 .recipe-spread { padding-block: clamp(1.15rem, 3.6vw, 2.5rem) clamp(1.2rem, 3vw, 2.25rem); display: grid; gap: clamp(1rem, 3.5vw, 2.5rem); align-items: center; }
 .recipe-spread.with-cover { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .reader-hero {
-  width: 100%; aspect-ratio: 1.48; object-fit: contain; border-radius: var(--radius); background: var(--panel);
+  width: auto; height: auto; max-width: 100%; max-height: 27rem; object-fit: contain; justify-self: center; border-radius: var(--radius);
 }
 .reader h1, .book-turn-front .recipe-intro h1 { font-size: clamp(2.3rem, 4.85vw, 4.2rem); max-width: 20ch; line-height: 1.06; text-wrap: balance; }
 .reader-lede { max-width: 47ch; color: var(--muted); font-size: 1.02rem; margin-top: .85rem; white-space: pre-line; overflow-wrap: anywhere; }
@@ -227,6 +229,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 .facts dt { font-size: .8rem; color: var(--muted); }
 .facts dd { margin: .08rem 0 0; font-size: .97rem; overflow-wrap: anywhere; }
 .reader-nav { display: flex; gap: .4rem 1.2rem; background: var(--paper); border-bottom: 1px solid var(--line); margin: .1rem 0 clamp(1.4rem, 3vw, 2.5rem); position: sticky; top: 0; z-index: 1; }
+.reader-nav button[aria-current="location"] { box-shadow: inset 0 -2px var(--accent); text-decoration: none; color: var(--ink); }
 .reader-nav button { min-height: 48px; padding-inline: .5rem; font-weight: 600; }
 .cooking { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(1.7rem, 5vw, 4rem); }
 .cooking > section { scroll-margin-top: 68px; }
@@ -278,7 +281,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
   .page-lead { margin-bottom: 1.3rem; }
   .editor { gap: 1.3rem; }
   .editor-footer { padding-top: .55rem; }
-  .reader-hero { aspect-ratio: 1.65; max-height: 20rem; }
+  .reader-hero { max-height: min(62vh, 23rem); }
   .preview-banner .button { margin-top: .15rem; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .theme-preview { grid-row: 1; }
@@ -297,6 +300,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 /* Each preview and swatch sets its own mode, including a light preview inside a dark app. */
 [data-mode="dark"] {
   color-scheme: dark;
+  --focus-ring: #a0cde7; --error-ink: #ffae99;
   --paper: #1b201e; --field: #242a26; --ink: #f0f1e9; --muted: #b9c2b9;
   --line: #434d45; --border: #7a887d;
   --accent: #ffad92; --strong: #ffc6b1; --panel: #392c25; --book-shadow: #0e130f50;

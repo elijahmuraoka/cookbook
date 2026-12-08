@@ -36,7 +36,7 @@ The JSON needs a title and a UUID `requestId`. Keep the same request ID when ret
 
 ## Development and Vercel
 
-For development, run `bun run dev` with the local `COOKBOOK_OWNER_KEY` and `COOKBOOK_DATA_DIR`. Run `bun run typecheck`, `bun test` and the Playwright suite against that isolated local server. Tests use the documented synthetic development key and only generated fixtures. Set `COOKBOOK_TEST_URL` to override the default loopback URL. Set `COOKBOOK_CHROMIUM_PATH` when using an existing Chromium binary.
+The [developer guide](docs/implementation.md) traces a recipe through the code and includes the exact build, unit, and desktop and phone browser test commands.
 
 Production uses a private Vercel Blob store and a protected Vercel project. Enable Vercel Authentication on all deployment URLs before uploading content. Connect Blob for the production environment and store the owner key as a production secret. Keep these settings in Vercel. Deploy a clean verified commit with its revision in deployment metadata. If an application release needs a rollback, promote the preceding compatible deployment. The cookbook data continues to live in the same store. Its state document is versioned internally and photos have immutable content IDs. A front-end rollback does not roll back stored recipes. If the owner key is lost, rotate it through the verified project and redeploy. Rotation ends existing app sessions. Keep the key and the agent credential out of source control.
 
@@ -64,3 +64,7 @@ Pair **Cooking agent** in Settings for recipe lookup and cook feedback. The bund
 For a protected Vercel owner deployment, use [guest-relay](guest-relay) as a separate public project. Its [setup guide](docs/setup.md#share-approved-recipes) shows how to authorize its short-lived project identity. The relay serves guest pages, token-scoped guest data and photos, and Next static assets. It needs no owner key or Blob credential.
 
 Set `COOKBOOK_GUEST_ORIGIN` on the owner app to the relay URL and deploy. From a fresh browser, verify an explicitly shared sample opens and that both the page and cached-photo URL fail on a new request after revocation. Confirm that the relay rejects owner pages and APIs. The public relay's environment must use its own project scope.
+
+## License
+
+The application, documentation, and bundled skill are available under the [MIT License](LICENSE). Each installation keeps its own cookbook data.

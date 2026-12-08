@@ -56,6 +56,8 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await name.fill("  ");
   await name.press("Enter");
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Enter a recipe name to continue.");
+  await attach(page, "Attach an original recipe card");
+  await expect(page.getByAltText("Original recipe card")).toBeVisible();
   await name.fill(title);
   await name.press("Enter");
   await expect(page.getByRole("heading", { name: "How much does it make?" })).toBeFocused();
@@ -63,6 +65,7 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await page.getByLabel("Time").fill("40 minutes");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(name).toHaveValue(title);
+  await expect(page.getByAltText("Original recipe card")).toBeVisible();
   await nextRecipeStep(page);
   await expect(page.getByLabel("Time")).toHaveValue("40 minutes");
   await nextRecipeStep(page);
@@ -75,6 +78,9 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await expect(page.getByText("Draft saved privately.")).toBeVisible();
   await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" }).click();
   await page.getByRole("link", { name: title, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "How do you make it?" })).toBeVisible();
+  await expect(page.getByLabel("Ingredients")).toHaveValue("1 onion\n2 carrots");
+  await page.getByRole("button", { name: "Show all fields" }).click();
   await expect(page.getByLabel("Recipe name")).toHaveValue(title);
   await expect(page.getByLabel("Yield")).toHaveValue("Serves 6");
   await expect(page.getByLabel("Ingredients")).toHaveValue("1 onion\n2 carrots");
@@ -206,7 +212,7 @@ test("manual draft, upload recovery, approval, private edits and cooking", async
   await expect(page).toHaveURL(readerUrl);
 });
 
-test("cooking view keeps descriptions short and renders substeps and chef notes", async ({ page }) => {
+test("cooking view keeps descriptions short and renders substeps and chef notes", async ({ page }, info) => {
   await openBook(page);
   const base = new URL(page.url()).origin;
   const id = randomUUID();
@@ -226,13 +232,17 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   await expect(page.locator(".method > li")).toHaveCount(3);
   await expect(page.locator(".method > li > ul > li")).toHaveText(["Dice onion.", "Mince garlic.", "Chop cabbage.", "Break it up with a spoon."]);
   await expect(page.getByRole("complementary", { name: "Chef notes" })).toHaveText(/Save a mug of pasta water/);
-  await expect(page.getByText("This last sentence is provenance.")).toBeHidden();
-  await page.getByText("More about this recipe").click();
   await expect(page.getByText("This last sentence is provenance.")).toBeVisible();
   await expect(page.getByText("Private review detail")).toHaveCount(0);
+  if (info.project.name === "phone") {
+    const method = page.getByRole("navigation", { name: "Recipe sections" }).getByRole("button", { name: "Method" });
+    await method.click();
+    await expect(method).toHaveAttribute("aria-current", "location");
+    await expect(page.locator("section#method")).toBeFocused();
+  }
 
   const numbered = ["1. Cook pasta: Bring salted water to a boil.", "Save a mug of pasta water.",
-    "2. Brown the pork: Heat the pan.", "Add ground pork.", "Cook until browned."];
+    "2. Brown the pork: Heat the pan.", "Add ground pork.", "Cook until browned.", "3. Drain the pasta.", "Serve immediately."];
   const short = "Ground pork, sun-dried tomatoes and spinach in a creamy pasta sauce.";
   const longer = "A longer description can preserve background on how the recipe was developed, which version the cook preferred, and the substitutions they tried on earlier occasions.";
   const update = await page.request.put(base + "/api/recipes/" + id, {
@@ -240,8 +250,9 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   });
   expect(update.ok()).toBe(true);
   await page.reload();
-  await expect(page.locator(".method > li")).toHaveCount(2);
-  await expect(page.locator(".method > li > ul > li")).toHaveText(numbered.filter(line => !/^\d/.test(line)));
+  await expect(page.locator(".method > li")).toHaveCount(4);
+  await expect(page.locator(".method > li").last()).toHaveText("Serve immediately.");
+  await expect(page.locator(".method > li > ul > li")).toHaveText(["Save a mug of pasta water.", "Add ground pork.", "Cook until browned."]);
   await expect(page.locator(".reader-lede")).toHaveText(short);
   await page.getByText("More about this recipe").click();
   await expect(page.getByText(longer)).toBeVisible();
@@ -441,6 +452,7 @@ test("merge concurrent fields, cancel a stalled upload, and reject improper phot
   await expect(page.getByText("Draft saved privately.")).toBeVisible();
   const id = page.url().split("/").at(-1)!;
   await page.goto("/#edit/" + id);
+  await page.getByRole("button", { name: "Show all fields" }).click();
   await expect(page.getByLabel("Recipe name")).toHaveValue("Merge and media fixture");
   const origin = new URL(page.url()).origin;
   const request = page.context().request;

@@ -22,13 +22,13 @@ bun run build &&
 bun run start --hostname 127.0.0.1 --port 3000
 ```
 
-Setup keeps the data outside the checkout in `~/cookbook-data` by default. Pass a different empty directory as an argument, for example `bun run setup:local "$HOME/family-recipes"`. Open `.env.local` in a local editor and copy the `COOKBOOK_OWNER_KEY` into your password manager. Open [the local cookbook](http://127.0.0.1:3000), sign in, name the book, and save a draft with **Add a recipe**. Reload to confirm it persisted.
+Setup keeps the data outside the checkout in `~/cookbook-data` by default. Pass a different empty directory as an argument, for example `bun run setup:local "$HOME/family-recipes"`. Open `.env.local` in a local editor and copy the `COOKBOOK_OWNER_KEY` into your password manager. Open [the local cookbook](http://127.0.0.1:3000), sign in, name the book, and save a draft with **Add a recipe**. Reload to confirm it persisted. Each browser stays signed in for 12 hours. Signing in on a second device opens the same book. Signing out or clearing a browser’s cookies ends access on that browser. Rotating the server’s owner key ends existing owner sessions.
 
 If setup is interrupted, rerun the same commands. An existing valid `.env.local` keeps its key and data location. If the script reports an incomplete environment file left by an older setup, review it locally and recover any existing key and data path. If the file is empty and you have never created a cookbook in this checkout, move it aside and rerun setup. If port 3000 is already in use, choose a different port and use that same URL for any local agent.
 
 ### Where the book lives
 
-The server owns the data directory. It holds the collection in `cookbook/v1.json` and uploaded files in `cookbook/media/`. The browser and agent both use the server API. The whole collection document currently has a 1,500,000-byte limit. Photo files are stored separately. Use a persistent local disk for a single instance, and back up both parts together using the commands below.
+The server owns the data directory. It holds the collection in `cookbook/v1.json` and uploaded files in `cookbook/media/`. The browser and agent both use the server API. The whole collection document currently has a 1,500,000-byte limit. Photo files are stored separately. Use a persistent local disk for a single instance, and back up both parts together using the commands below. On a removable drive, choose a dedicated subfolder such as `/Volumes/Family/kitchen-data`. If the drive disconnects, the missing subfolder stops reads and writes. A mount point by itself may still exist after the drive is removed.
 
 Loopback works on the host computer. For a phone on your tailnet, run `tailscale serve --bg http://127.0.0.1:3000` on that host, open its printed HTTPS URL on the phone, and sign in with the same owner key. The host must be awake and running the server. Check that the tailnet grants access only to the intended devices or people. A guest outside the tailnet needs a reachable guest origin. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
 
