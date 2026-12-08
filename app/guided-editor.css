@@ -64,3 +64,16 @@
 
 .source-transcription { margin: 0 0 1rem; }
 .source-transcription img { max-height: 55vh; width: auto; max-width: 100%; border-radius: var(--radius); }
+
+.guided-editor :is(input, textarea, summary) { scroll-margin-block: 1rem 7rem; }
+@media (min-width: 62rem) {
+  .workspace.guided-editor:has(.source-transcription[open]) { max-width: 70rem; }
+  .editor-main:has(> .source-transcription[open]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    column-gap: clamp(2rem, 4vw, 3.5rem);
+  }
+  .source-transcription[open] { grid-column: 1; grid-row: 1 / span 2; position: sticky; top: 1rem; }
+  .source-transcription[open] ~ .field { grid-column: 2; }
+}

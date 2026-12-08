@@ -221,7 +221,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 .recipe-spread { padding-block: clamp(1.15rem, 3.6vw, 2.5rem) clamp(1.2rem, 3vw, 2.25rem); display: grid; gap: clamp(1rem, 3.5vw, 2.5rem); align-items: center; }
 .recipe-spread.with-cover { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .reader-hero {
-  width: auto; height: auto; max-width: 100%; max-height: 27rem; object-fit: contain; justify-self: center; border-radius: var(--radius);
+  width: 100%; height: auto; aspect-ratio: 1.45; max-height: 27rem; object-fit: contain; border-radius: var(--radius);
 }
 .reader h1, .book-turn-front .recipe-intro h1 { font-size: clamp(2.3rem, 4.85vw, 4.2rem); max-width: 20ch; line-height: 1.06; text-wrap: balance; }
 .reader-lede { max-width: 47ch; color: var(--muted); font-size: 1.02rem; margin-top: .85rem; white-space: pre-line; overflow-wrap: anywhere; }

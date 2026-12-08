@@ -421,6 +421,7 @@ export default function Cookbook() {
   const bookPalette = themeSettings?.accentColor
     ? accentPalette(themeSettings.accentColor, dark, themeSettings.secondaryColor) : undefined;
   const journal = book && selected && <RecipeJournal key={selected.id} recipeId={selected.id} cooks={book.cooks ?? []}
+    recipeRevision={view === "read" && selected.published ? selected.published.revision : selected.revision}
     onExpired={expiredSession} onDirty={value => { cookDirty.current = value; }}
     refreshCook={cook => updateBook(current => {
       const other = current.cooks?.find(item => item.id === cook.id);

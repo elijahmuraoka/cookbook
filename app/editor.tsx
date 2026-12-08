@@ -441,6 +441,6 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
       </div>
     </fieldset>
     </form>
-    {!guided && journal}
+    {journal && <div hidden={guided}>{journal}</div>}
   </main>;
 }

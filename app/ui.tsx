@@ -280,6 +280,8 @@ function splitDescription(summary: string) {
 function recipeSteps(lines: string[]) {
   const steps: { instruction: string; details: string[] }[] = [];
   const numberPrefix = /^(\d+)[.)]\s+/;
+  const bulletPrefix = /^[-*•]\s+(.+)/s;
+  const flatBulletList = lines.length > 0 && lines.every(line => bulletPrefix.test(line));
   const numbers = lines.flatMap(line => {
     const match = line.match(numberPrefix);
     return match ? [Number(match[1])] : [];
@@ -291,11 +293,11 @@ function recipeSteps(lines: string[]) {
     const line = lines[index];
     const prefix = line.match(numberPrefix);
     const instruction = prefix ? line.slice(prefix[0].length) : line;
-    const bullet = line.match(/^[-*•]\s+(.+)/s);
+    const bullet = line.match(bulletPrefix);
     const previous = steps.at(-1);
     // In a numbered import, a labeled main step can have unmarked detail
     // lines. Plain mixed-format instructions remain separate cooking steps.
-    if (previous && (bullet || (numbered && !prefix && previous.instruction.includes(":")))) {
+    if (previous && ((!flatBulletList && bullet) || (numbered && !prefix && previous.instruction.includes(":")))) {
       previous.details.push(bullet?.[1] ?? line);
       continue;
     }

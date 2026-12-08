@@ -88,6 +88,12 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await expect(page.getByLabel("Yield")).toHaveValue("Serves 6");
   await expect(page.getByLabel("Ingredients")).toHaveValue("1 onion\n2 carrots");
   await expect(page.getByLabel("Method")).toBeEmpty();
+  await page.getByRole("button", { name: "Log a cook" }).click();
+  await page.getByLabel("How did it turn out?").fill("Use more stock next time.");
+  await page.getByRole("button", { name: "Edit step by step" }).click();
+  await expect(page.getByLabel("How did it turn out?")).toBeHidden();
+  await page.getByRole("button", { name: "Show all fields" }).click();
+  await expect(page.getByLabel("How did it turn out?")).toHaveValue("Use more stock next time.");
 });
 
 test("recovers pasted recipe lines and cooks from the newly saved draft", async ({ page, context }, info) => {
@@ -261,6 +267,14 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   await expect(page.locator(".reader-lede")).toHaveText(short);
   await page.getByText("More about this recipe").click();
   await expect(page.getByText(longer)).toBeVisible();
+
+  const bullets = ["- Toast the bread.", "* Whip the ricotta.", "• Spread and serve."];
+  expect((await page.request.put(base + "/api/recipes/" + id, {
+    headers: { Origin: base }, data: { expectedRevision: 2, content: { ...content, method: bullets } },
+  })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.locator(".method > li")).toHaveText(["Toast the bread.", "Whip the ricotta.", "Spread and serve."]);
+  await expect(page.locator(".method ul")).toHaveCount(0);
 });
 
 test("agent captures one private draft per request and cannot read or approve", async ({ page }, info) => {
@@ -862,4 +876,52 @@ test("a cooking agent and the browser preserve distinct cooks, original photos a
     expect((await outside.request.put(base + "/api/cooks/" + second, { headers,
       data: { expectedRevision: 0, content: firstContent } })).status()).toBe(401);
   } finally { await outside.close(); }
+});
+
+test("cook history records the edition opened by the reader or cooking agent", async ({ page, playwright }) => {
+  await openBook(page);
+  const origin = new URL(page.url()).origin;
+  const headers = { Origin: origin };
+  const recipeId = randomUUID();
+  const recipePath = "/api/recipes/" + recipeId;
+  const upload = await page.request.post("/api/media", { headers, multipart: {
+    image: { name: "lemon.jpg", mimeType: "image/jpeg", buffer: image },
+  } });
+  expect(upload.ok()).toBe(true);
+  const photo = { ...await upload.json(), alt: "Lemon" };
+  const approved = {
+    title: "Edition history fixture", summary: "", duration: "", yield: "", ingredients: ["One lemon"],
+    method: ["Squeeze the lemon."], photos: [photo], cover: photo.id, source: { credit: "", note: "", photo: null },
+  };
+  expect((await page.request.put(recipePath, { headers, data: { expectedRevision: 0, content: approved } })).ok()).toBe(true);
+  expect((await page.request.post(recipePath + "/approve", { headers, data: { expectedRevision: 1 } })).ok()).toBe(true);
+  expect((await page.request.put(recipePath, { headers, data: {
+    expectedRevision: 1, content: { ...approved, method: ["Zest, then squeeze the lemon."] },
+  } })).ok()).toBe(true);
+
+  for (const [route, notes, revision] of [["read", "Cooked the approved edition", 1], ["cook", "Cooked the draft", 2]] as const) {
+    await page.goto("/#" + route + "/" + recipeId);
+    await page.getByRole("button", { name: "Log a cook" }).click();
+    await page.getByLabel("How did it turn out?").fill(notes);
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await expect(page.getByRole("region", { name: "Cook history" }).getByRole("article").getByText(notes, { exact: true })).toBeVisible();
+    const book = await (await page.request.get("/api/book")).json();
+    expect(book.cooks).toContainEqual(expect.objectContaining({ recipeId, notes, recipeRevision: revision }));
+  }
+
+  const paired = await page.request.post("/api/agent/cooking-pair", { headers });
+  expect(paired.ok()).toBe(true);
+  const { token } = await paired.json();
+  const agent = await playwright.request.newContext({ baseURL: origin, extraHTTPHeaders: { Authorization: "Bearer " + token } });
+  try {
+    const cookPath = "/api/cooks/" + randomUUID();
+    const content = { recipeId, cookedOn: null, changes: "", notes: "Cooked with the agent", rating: null, photos: [] };
+    const put = (expectedRevision: number, recipeRevision: number) => agent.put(cookPath, { data: { expectedRevision, recipeRevision, content } });
+    expect((await put(0, 3)).status()).toBe(422);
+    expect((await (await put(0, 1)).json()).recipeRevision).toBe(1);
+    expect((await put(1, 2)).status()).toBe(409);
+  } finally {
+    await agent.dispose();
+    await page.request.delete("/api/agent/cooking-pair", { headers });
+  }
 });

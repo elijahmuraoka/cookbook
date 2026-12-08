@@ -192,7 +192,9 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
     }
     if (section === "cooks" && id && !action && method === "PUT") {
       const cookId = idSchema.parse(id);
-      const { expectedRevision, content } = revisionSchema.extend({ content: cookSchema }).parse(await body(request));
+      const { expectedRevision, recipeRevision, content } = revisionSchema.extend({
+        recipeRevision: z.number().int().positive().optional(), content: cookSchema,
+      }).parse(await body(request));
       const existing = (await readBook()).book.cooks?.find(cook => cook.id === cookId);
       for (const photo of content.photos) requireMediaRole(photo.id, "dish", existing?.photos.map(item => item.id) ?? []);
       const media = content.photos.flatMap(photo => {
@@ -203,7 +205,7 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
       if (!(await Promise.all(media.map(mediaExists))).every(Boolean)) {
         throw new RequestError(422, "A cook photo is missing. Reattach it and try again.");
       }
-      return json(await changeAsActor(book => saveCook(book, cookId, expectedRevision, content)));
+      return json(await changeAsActor(book => saveCook(book, cookId, expectedRevision, content, recipeRevision)));
     }
     if (section === "observations" && id && !action) {
       const observationId = idSchema.parse(id);

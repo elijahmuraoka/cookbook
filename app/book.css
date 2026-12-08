@@ -170,6 +170,8 @@
   background: var(--field);
 }
 .book-turn-front .turn-face-content {
+  /* Keep the sticky recipe navigation below the shading on this face. */
+  isolation: isolate;
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--turn-width);

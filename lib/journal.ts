@@ -25,21 +25,27 @@ export type Observation = z.infer<typeof observationSchema> & { id: string };
 
 export const emptyTaste: Taste = { likes: "", avoids: "", equipment: "", notes: "" };
 
-export function saveCook(book: Book, id: string, expectedRevision: number, content: CookInput): Cook {
+export function saveCook(book: Book, id: string, expectedRevision: number, content: CookInput, recipeRevision?: number): Cook {
   const recipe = book.recipes.find(item => item.id === content.recipeId);
   if (!recipe) throw new RequestError(404, "Save a recipe before logging a cook.");
+  if (recipeRevision !== undefined && (!Number.isSafeInteger(recipeRevision) || recipeRevision < 1 || recipeRevision > recipe.revision)) {
+    throw new RequestError(422, "This recipe revision does not exist.");
+  }
   const cooks = book.cooks ??= [];
   const index = cooks.findIndex(cook => cook.id === id);
   const previous = cooks[index];
   if (previous && previous.recipeId !== content.recipeId) {
     throw new RequestError(409, "This cook belongs to another recipe.");
   }
+  if (previous && recipeRevision !== undefined && recipeRevision !== previous.recipeRevision) {
+    throw new RequestError(409, "This cook was logged against another recipe revision.");
+  }
   const revision = previous?.revision ?? 0;
   if (previous && (revision === expectedRevision || revision === expectedRevision + 1)
       && JSON.stringify(cookSchema.parse(previous)) === JSON.stringify(content)) return previous;
   if (expectedRevision !== revision) throw new RequestError(409, "This cook changed. Reopen it before saving again.");
   const cook: Cook = {
-    ...content, id, revision: revision + 1, recipeRevision: previous?.recipeRevision ?? recipe.revision,
+    ...content, id, revision: revision + 1, recipeRevision: previous?.recipeRevision ?? recipeRevision ?? recipe.revision,
     editedAt: new Date().toISOString(),
   };
   if (previous) cooks[index] = cook;
