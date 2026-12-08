@@ -113,7 +113,7 @@ function RecipeTile({ entry: { recipe, content, photo }, reader, eager = false }
 }) {
   const state = recipe.published ? recipe.published.revision === recipe.revision ? "Approved" : "Private edits" : "Draft";
   return <article className={"recipe-tile" + (photo ? " with-photo" : "")}>
-    <a href={(reader ? "#read/" : "#edit/") + recipe.id} aria-label={content.title}>
+    <a href={(reader ? "#read/" : "#resume/") + recipe.id} aria-label={content.title}>
       {photo && <Photo className="tile-photo" photo={photo} eager={eager} decorative />}
       <div className="tile-text">
         <h2>{content.title}</h2>
@@ -162,7 +162,7 @@ function PhotoResults({ photos, reader }: { photos: PhotoMatch[]; reader: boolea
         <div className="photo-preview-links">
           <a className="back" href={"/api/media/" + (reader ? selected.media.id : selected.media.original ?? selected.media.id)}
             target="_blank" rel="noopener noreferrer" aria-label="Open full-size photo in a new tab">Open full-size photo ↗</a>
-          <a className="back" href={(reader ? "#read/" : "#edit/") + selected.recipeId} onClick={() => dialog.current?.close()}>Open recipe →</a>
+          <a className="back" href={(reader ? "#read/" : "#resume/") + selected.recipeId} onClick={() => dialog.current?.close()}>Open recipe →</a>
         </div>
       </>}
     </dialog>
@@ -281,7 +281,16 @@ function recipeSteps(lines: string[]) {
   const steps: { instruction: string; details: string[] }[] = [];
   const numberPrefix = /^(\d+)[.)]\s+/;
   const bulletPrefix = /^[-*•]\s+(.+)/s;
-  const flatBulletList = lines.length > 0 && lines.every(line => bulletPrefix.test(line));
+  // In a bullet-led paste, markers start steps and unmarked lines continue them.
+  if (bulletPrefix.test(lines[0] ?? "")) {
+    for (const line of lines) {
+      const bullet = line.match(bulletPrefix);
+      if (bullet) steps.push({ instruction: bullet[1], details: [] });
+      else steps[steps.length - 1].instruction += " " + line;
+    }
+    return steps;
+  }
+
   const numbers = lines.flatMap(line => {
     const match = line.match(numberPrefix);
     return match ? [Number(match[1])] : [];
@@ -297,7 +306,7 @@ function recipeSteps(lines: string[]) {
     const previous = steps.at(-1);
     // In a numbered import, a labeled main step can have unmarked detail
     // lines. Plain mixed-format instructions remain separate cooking steps.
-    if (previous && ((!flatBulletList && bullet) || (numbered && !prefix && previous.instruction.includes(":")))) {
+    if (previous && (bullet || (numbered && !prefix && previous.instruction.includes(":")))) {
       previous.details.push(bullet?.[1] ?? line);
       continue;
     }

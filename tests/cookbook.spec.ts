@@ -45,11 +45,15 @@ async function openRecipeExtras(page: Page) {
   await page.getByText("Photos and original recipe", { exact: true }).click();
 }
 
-test("guides recipe entry by keyboard and saves an unfinished draft", async ({ page }, info) => {
+test("guides recipe entry by keyboard and saves an unfinished draft", async ({ page, browser }, info) => {
   const title = "Sunday soup " + info.project.name + " " + Date.now();
   await openBook(page);
   await page.getByRole("link", { name: "Add a recipe" }).click();
   const name = page.getByLabel("Recipe name");
+  await page.getByRole("button", { name: "Show all fields" }).click();
+  await expect(page.getByLabel("Method", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit step by step" }).click();
+  await expect(page.getByRole("heading", { name: "What are you making?" })).toBeFocused();
   await name.press("Enter");
   await expect(name).toBeFocused();
   expect(await name.evaluate(input => (input as HTMLInputElement).validity.valueMissing)).toBe(true);
@@ -69,7 +73,22 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await nextRecipeStep(page);
   await expect(page.getByLabel("Time")).toHaveValue("40 minutes");
   await nextRecipeStep(page);
-  await page.getByText("View original recipe card", { exact: true }).click();
+  const disclosure = page.getByText("Original recipe card", { exact: true });
+  const initialLeft = await disclosure.evaluate(el => el.getBoundingClientRect().left);
+  const original = page.getByAltText("Original recipe card");
+  if (info.project.name === "desktop") {
+    await expect(original).toBeVisible();
+    await disclosure.click();
+  }
+  await expect(original).toBeHidden();
+  await disclosure.click();
+  expect(await disclosure.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(initialLeft, 0);
+  if (info.project.name === "desktop") {
+    const inputLeft = await page.getByLabel("Ingredients", { exact: true }).evaluate(el => el.getBoundingClientRect().left);
+    expect(await page.locator(".editor-footer").evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(inputLeft, 0);
+  }
+  await expect(page.getByLabel("Method", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Method", { exact: true })).not.toHaveAttribute("placeholder", /.+/);
   await expect(page.getByAltText("Original recipe card")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open full-size card in a new tab" })).toHaveAttribute("target", "_blank");
   const ingredients = page.getByLabel("Ingredients");
@@ -79,6 +98,24 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await expect(ingredients).toHaveValue("1 onion\n2 carrots");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved privately.")).toBeVisible();
+  const otherDevice = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const otherPage = await otherDevice.newPage();
+    await openBook(otherPage);
+    const tile = otherPage.getByRole("link", { name: title, exact: true });
+    await expect(tile).toHaveAttribute("href", /^#resume\//);
+    await tile.click();
+    await expect(otherPage.getByRole("heading", { name: "How do you make it?" })).toBeVisible();
+    await expect(otherPage.getByLabel("Ingredients")).toHaveValue("1 onion\n2 carrots");
+    await otherPage.getByRole("button", { name: "Show all fields" }).click();
+    await otherPage.reload();
+    await expect(otherPage.getByLabel("Recipe name")).toHaveValue(title);
+    await otherPage.getByRole("link", { name: "Settings", exact: true }).click();
+    await otherPage.getByRole("button", { name: "Cooking agent", exact: true }).click();
+    await expect(otherPage.getByRole("heading", { name: "Cooking agent", exact: true })).toBeFocused();
+  } finally {
+    await otherDevice.close();
+  }
   await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" }).click();
   await page.getByRole("link", { name: title, exact: true }).click();
   await expect(page.getByRole("heading", { name: "How do you make it?" })).toBeVisible();
@@ -129,8 +166,7 @@ test("recovers pasted recipe lines and cooks from the newly saved draft", async 
   await expect(page.getByText("Slice them.", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Edit recipe", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Anything to add?" })).toBeVisible();
-  await page.getByRole("button", { name: "Show all fields" }).click();
+  await expect(page.getByLabel("Recipe name")).toHaveValue(title);
   const tooMany = Array.from({ length: 100 }, (_, index) => "Step " + (index + 1)).join("\n") + "\n\nExtra";
   await method.fill(tooMany);
   await saveDraft.click();
@@ -253,7 +289,7 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   }
 
   const numbered = ["1. Cook pasta: Bring salted water to a boil.", "Save a mug of pasta water.",
-    "2. Brown the pork: Heat the pan.", "Add ground pork.", "Cook until browned.", "3. Drain the pasta.", "Serve immediately."];
+    "2. Brown the pork: Heat the pan.", "Add ground pork.", "Cook until browned.", "3. Drain the pasta.", "Serve immediately.", "- Use warm bowls."];
   const short = "Ground pork, sun-dried tomatoes and spinach in a creamy pasta sauce.";
   const longer = "A longer description can preserve background on how the recipe was developed, which version the cook preferred, and the substitutions they tried on earlier occasions.";
   const update = await page.request.put(base + "/api/recipes/" + id, {
@@ -262,8 +298,8 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   expect(update.ok()).toBe(true);
   await page.reload();
   await expect(page.locator(".method > li")).toHaveCount(4);
-  await expect(page.locator(".method > li").last()).toHaveText("Serve immediately.");
-  await expect(page.locator(".method > li > ul > li")).toHaveText(["Save a mug of pasta water.", "Add ground pork.", "Cook until browned."]);
+  await expect(page.locator(".method > li").last()).toContainText("Serve immediately.");
+  await expect(page.locator(".method > li > ul > li")).toHaveText(["Save a mug of pasta water.", "Add ground pork.", "Cook until browned.", "Use warm bowls."]);
   await expect(page.locator(".reader-lede")).toHaveText(short);
   await page.getByText("More about this recipe").click();
   await expect(page.getByText(longer)).toBeVisible();
@@ -275,6 +311,19 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   await page.reload();
   await expect(page.locator(".method > li")).toHaveText(["Toast the bread.", "Whip the ricotta.", "Spread and serve."]);
   await expect(page.locator(".method ul")).toHaveCount(0);
+
+  const pasted = ["- Boil water.", "- Cook pasta.", "Tip: salt the water well.", "- Drain.", "* Toss with",
+    "butter and lemon.", "• Serve warm."];
+  expect((await page.request.put(base + "/api/recipes/" + id, {
+    headers: { Origin: base }, data: { expectedRevision: 3, content: { ...content, method: pasted } },
+  })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.locator(".method > li")).toHaveText([
+    "Boil water.", "Cook pasta. Tip: salt the water well.", "Drain.", "Toss with butter and lemon.", "Serve warm.",
+  ]);
+  await expect(page.locator(".method ul")).toHaveCount(0);
+  const book = await (await page.request.get(base + "/api/book")).json();
+  expect(book.recipes.find((recipe: { id: string }) => recipe.id === id).draft.method).toEqual(pasted);
 });
 
 test("agent captures one private draft per request and cannot read or approve", async ({ page }, info) => {
@@ -471,7 +520,6 @@ test("merge concurrent fields, cancel a stalled upload, and reject improper phot
   await expect(page.getByText("Draft saved privately.")).toBeVisible();
   const id = page.url().split("/").at(-1)!;
   await page.goto("/#edit/" + id);
-  await page.getByRole("button", { name: "Show all fields" }).click();
   await expect(page.getByLabel("Recipe name")).toHaveValue("Merge and media fixture");
   const origin = new URL(page.url()).origin;
   const request = page.context().request;

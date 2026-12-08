@@ -7,6 +7,10 @@ import { smallerPhoto } from "./photo-upload";
 import { reconcileDraft, type Choice } from "../lib/reconcile";
 import { ApiError, ConflictChoices, Notice, Photo, request, type BookView, type OwnerRecipe } from "./ui";
 
+function showOriginalBesideFields(element: HTMLDetailsElement | null) {
+  if (element && window.matchMedia("(min-width: 62rem)").matches) element.open = true;
+}
+
 function asLines(value: string) {
   return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 }
@@ -42,27 +46,37 @@ const guideSteps = [
   { name: "Finishing touches", question: "Anything to add?" },
 ];
 
-// Only the step number is device-local. The saved recipe lives on the server.
+// An explicit choice on this device takes precedence over inferring a step from the saved fields.
 function rememberGuide(id: string, step: number | null) {
   try {
-    if (step === null) localStorage.removeItem("recipe-guide/" + id);
-    else localStorage.setItem("recipe-guide/" + id, String(step));
-  } catch { /* The full editor also works when browser storage is unavailable. */ }
+    localStorage.setItem("recipe-guide/" + id, step === null ? "full" : String(step));
+  } catch { /* Remembering the view is optional. */ }
 }
 
-function savedGuide(id: string): number | null {
+function nextCaptureStep(title: string, facts: boolean, ingredients: boolean, method: boolean) {
+  if (!title.trim()) return 0;
+  if (!facts && !ingredients && !method) return 1;
+  return ingredients && method ? guideSteps.length - 1 : 2;
+}
+
+function initialStep(id: string, recipe: OwnerRecipe | undefined, resume: boolean): number | null {
+  if (!recipe) return 0;
+  if (!resume || recipe.published) return null;
   try {
     const value = localStorage.getItem("recipe-guide/" + id);
-    if (value !== null && guideSteps[Number(value)]) return Number(value);
-  } catch { /* The browser may disallow persistent preferences. */ }
-  return null;
+    if (value === "full") return null;
+    if (value !== null && /^[0-3]$/.test(value)) return Number(value);
+  } catch { /* The saved fields can still guide a cook on another device. */ }
+  const { draft } = recipe;
+  if (recipe.fromAgent || (draft.ingredients.length && draft.method.length)) return null;
+  return nextCaptureStep(draft.title, !!(draft.yield || draft.duration), !!draft.ingredients.length, !!draft.method.length);
 }
 
-export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, journal }: {
-  recipe?: OwnerRecipe; id: string; onSaved: (recipe: OwnerRecipe) => void;
+export default function Editor({ recipe, id, resume, onSaved, onDirty, onExpired, go, journal }: {
+  recipe?: OwnerRecipe; id: string; resume: boolean; onSaved: (recipe: OwnerRecipe) => void;
   onDirty: (dirty: boolean) => void; onExpired: () => void; go: (hash: string) => void; journal?: React.ReactNode;
 }) {
-  const [step, setStep] = useState<number | null>(() => !recipe ? 0 : recipe.published ? null : savedGuide(id));
+  const [step, setStep] = useState<number | null>(() => initialStep(id, recipe, resume));
   const guided = step !== null;
   const lastStep = guideSteps.length - 1;
   const stepHeading = useRef<HTMLHeadingElement>(null);
@@ -332,13 +346,14 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
     <div className="recipe-links">
       <a href="#library" className="back">← My recipes</a>
       {!guided && recipe && !recipe.published && <a href={"#cook/" + id} className="back">Cook from this draft</a>}
-      {recipe && !recipe.published && <button type="button" className="text-button" disabled={!!busy}
+      {!recipe?.published && <button type="button" className="text-button" disabled={!!busy}
         onClick={() => {
-          if (guided) { rememberGuide(id, null); setStep(null); }
-          else {
-            const next = !draft.yield && !draft.duration ? 1 : !ingredients.trim() || !method.trim() ? 2 : lastStep;
-            rememberGuide(id, next); moveTo(next);
-          }
+          const next = guided ? null : nextCaptureStep(draft.title, !!(draft.yield || draft.duration), !!ingredients.trim(), !!method.trim());
+          if (recipe) rememberGuide(id, next);
+          if (next === null) {
+            movedStep.current = true;
+            setStep(null);
+          } else moveTo(next);
         }}>{guided ? "Show all fields" : "Edit step by step"}</button>}
       {!guided && recipe?.published && <a href={"#read/" + recipe.id} className="back">Open reader version</a>}
     </div>
@@ -351,7 +366,7 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
       {step === 1 && <p className="quiet">Add what you know. You can fill in the rest later.</p>}
       {step === lastStep && <p className="quiet">Save a private draft at any time. Add a cover photo to approve it for readers.</p>}
     </header> : <div className="page-lead">
-      <h1>{recipe?.draft.title || "Add a recipe"}</h1>
+      <h1 ref={stepHeading} tabIndex={-1}>{recipe?.draft.title || "Add a recipe"}</h1>
       {recipe?.fromAgent && <p className="quiet">Draft from agent</p>}
     </div>}
     <form onSubmit={save}>
@@ -374,8 +389,8 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
           {guided ? yieldField : timeField}
           {guided ? timeField : yieldField}
         </div>}
-        {guided && step === 2 && draft.source.photo && <details className="source-transcription">
-          <summary>View original recipe card</summary>
+        {guided && step === 2 && draft.source.photo && <details className="source-transcription" ref={showOriginalBesideFields}>
+          <summary>Original recipe card</summary>
           <Photo photo={draft.source.photo} />
           <a className="back" href={"/api/media/" + draft.source.photo.id} target="_blank" rel="noopener noreferrer">Open full-size card in a new tab</a>
         </details>}
@@ -383,13 +398,13 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
           <label className="field"><span id="ingredients-label">Ingredients</span>
             {guided && <span className="guide-hint" id="ingredients-hint">List one ingredient per line, including the amount.</span>}
             <textarea ref={ingredientsInput} aria-labelledby="ingredients-label" aria-invalid={lineIssue?.field === "Ingredients" || undefined}
-              aria-describedby={lineIssue?.field === "Ingredients" ? "line-error" : guided ? "ingredients-hint" : undefined} rows={guided ? 4 : 7} value={ingredients} placeholder={guided ? "2 cups flour" : "One ingredient per line"}
+              aria-describedby={lineIssue?.field === "Ingredients" ? "line-error" : guided ? "ingredients-hint" : undefined} rows={guided ? 4 : 7} value={ingredients} placeholder={guided ? undefined : "One ingredient per line"}
               onChange={e => updateLines("Ingredients", e.target.value)} />
             {lineIssue?.field === "Ingredients" && <span role="alert" className="notice error" id="line-error">{lineIssue.message}</span>}</label>
           <label className="field"><span id="method-label">Method</span>
             {guided && <span className="guide-hint" id="method-hint">Write one step per line. Start a smaller step with a dash.</span>}
             <textarea ref={methodInput} aria-labelledby="method-label" aria-invalid={lineIssue?.field === "Method" || undefined}
-              aria-describedby={lineIssue?.field === "Method" ? "line-error" : guided ? "method-hint" : undefined} rows={guided ? 5 : 9} value={method} placeholder={guided ? "Mix the flour and water." : "One main step per line. Use a dash for a substep."}
+              aria-describedby={lineIssue?.field === "Method" ? "line-error" : guided ? "method-hint" : undefined} rows={guided ? 5 : 9} value={method} placeholder={guided ? undefined : "One main step per line. Use a dash for a substep."}
               onChange={e => updateLines("Method", e.target.value)} />
             {lineIssue?.field === "Method" && <span role="alert" className="notice error" id="line-error">{lineIssue.message}</span>}</label>
         </>}

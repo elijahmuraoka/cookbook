@@ -124,7 +124,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     {book.started && <a className="back" href="#library">← My recipes</a>}
     <div className="page-lead"><h1>{book.started ? "Settings" : "Set up your cookbook"}</h1></div>
     {book.started && <nav className="settings-jump" aria-label="Settings sections">
-      {[["appearance-title", "Appearance"], ["taste-title", "Cooking preferences"], ["cooking-pair-title", "Agent access"]].map(([id, label]) =>
+      {[["appearance-title", "Appearance"], ["taste-title", "Cooking preferences"], ["cooking-pair-title", "Cooking agent"]].map(([id, label]) =>
         <button type="button" key={id} className="text-button" onClick={() => {
           const heading = document.getElementById(id);
           heading?.focus({ preventScroll: true });
@@ -309,7 +309,7 @@ export default function Cookbook() {
       if (bookRef.current) ++routeRead.current;
       const [view, id] = next.slice(1).split("/");
       const cached = bookRef.current?.recipes.find(recipe => recipe.id === id);
-      const missingRecipe = ["edit", "read", "preview", "book", "cook"].includes(view) && idSchema.safeParse(id).success
+      const missingRecipe = ["edit", "resume", "read", "preview", "book", "cook"].includes(view) && idSchema.safeParse(id).success
         && (!cached || (view === "read" && !cached.published));
       setRouteLoading(Boolean(bookRef.current && missingRecipe));
       if (bookRef.current && (missingRecipe || view === "library" || view === "reader" || (view === "book" && !id))) void refreshBook();
@@ -412,7 +412,7 @@ export default function Cookbook() {
   const readerKey = id + ":" + (view === "cook" ? selected?.revision : selected?.published?.revision);
   const unavailable = (view === "read" && !selected?.published)
     || (view === "book" && !!id && !selected?.published && !(selected?.draft.ingredients.length && selected.draft.method.length))
-    || (["edit", "preview", "cook"].includes(view) && !selected)
+    || (["edit", "resume", "preview", "cook"].includes(view) && !selected)
     || (view === "new" && !idSchema.safeParse(id).success);
 
   const approvedCount = book?.recipes.filter(recipe => recipe.published).length ?? 0;
@@ -466,7 +466,7 @@ export default function Cookbook() {
             <a className="back" href={view === "book" ? "#book" : readerActive ? "#reader" : "#library"}>
               ← {view === "book" ? "Book contents" : readerActive ? "Reader view" : "My recipes"}
             </a></main>
-          : view === "new" || (view === "edit" && selected) ? <Editor key={view + ":" + id} recipe={selected} id={id} onSaved={setSaved} journal={journal}
+          : view === "new" || ((view === "edit" || view === "resume") && selected) ? <Editor key={view + ":" + id} resume={view !== "edit"} recipe={selected} id={id} onSaved={setSaved} journal={journal}
               onDirty={value => { recipeDirty.current = value; }} onExpired={expiredSession} go={go} />
           : view === "preview" && selected ? <Preview key={selected.id + ":" + selected.revision} recipe={selected} onRefresh={setSaved}
               onApproved={published => setSaved({ ...selected, published })} onExpired={expiredSession} go={go} />
