@@ -69,6 +69,9 @@ test("guides recipe entry by keyboard and saves an unfinished draft", async ({ p
   await nextRecipeStep(page);
   await expect(page.getByLabel("Time")).toHaveValue("40 minutes");
   await nextRecipeStep(page);
+  await page.getByText("View original recipe card", { exact: true }).click();
+  await expect(page.getByAltText("Original recipe card")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open full-size card in a new tab" })).toHaveAttribute("target", "_blank");
   const ingredients = page.getByLabel("Ingredients");
   await ingredients.fill("1 onion");
   await ingredients.press("Enter");
@@ -120,6 +123,8 @@ test("recovers pasted recipe lines and cooks from the newly saved draft", async 
   await expect(page.getByText("Slice them.", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Edit recipe", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Anything to add?" })).toBeVisible();
+  await page.getByRole("button", { name: "Show all fields" }).click();
   const tooMany = Array.from({ length: 100 }, (_, index) => "Step " + (index + 1)).join("\n") + "\n\nExtra";
   await method.fill(tooMany);
   await saveDraft.click();

@@ -374,6 +374,11 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
           {guided ? yieldField : timeField}
           {guided ? timeField : yieldField}
         </div>}
+        {guided && step === 2 && draft.source.photo && <details className="source-transcription">
+          <summary>View original recipe card</summary>
+          <Photo photo={draft.source.photo} />
+          <a className="back" href={"/api/media/" + draft.source.photo.id} target="_blank" rel="noopener noreferrer">Open full-size card in a new tab</a>
+        </details>}
         {(!guided || step === 2) && <>
           <label className="field"><span id="ingredients-label">Ingredients</span>
             {guided && <span className="guide-hint" id="ingredients-hint">List one ingredient per line, including the amount.</span>}

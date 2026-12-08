@@ -61,3 +61,6 @@
 
 .early-source { display: flex; align-items: center; gap: .8rem; margin: -.5rem 0 1rem; }
 .card-thumbnail { width: 3rem; height: 3rem; object-fit: contain; border-radius: .2rem; }
+
+.source-transcription { margin: 0 0 1rem; }
+.source-transcription img { max-height: 55vh; width: auto; max-width: 100%; border-radius: var(--radius); }
