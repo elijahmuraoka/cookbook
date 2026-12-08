@@ -26,9 +26,13 @@ Your server stores recipes and photos in `~/cookbook-data` by default. Closing a
 - Choose **Log a cook** to remember how it went, what changed, and any photos. Another cook gets its own entry. Pair a cooking agent to use that history alongside the preferences you set in Settings.
 - Share an approved snapshot when you want someone else to read it. The [sharing guide](docs/setup.md#share-approved-recipes) explains how to enable guest links and revoke them.
 
-## Optional draft-only capture
+## Connect your cooking agent
 
-In **Settings**, pair an agent and copy the displayed draft token to that agent's secret store. For automated access to Vercel's protected deployment, use a separate project automation credential authorized by the owner. Keep it in the agent's secret store with the draft token. Only the draft token authorizes a cookbook write. The draft-only token can upload a source card and create private drafts. Use the Cooking agent token when an agent needs cookbook lookup and cook records.
+In **Settings → Cooking agent**, choose **Pair a cooking agent**. Follow the [agent setup steps](docs/setup.md#connect-an-agent) to install the bundled skill, save the token in your agent’s secret store, and verify its first recipe in your browser. The agent can look up recipes, add drafts and photos, and record what changed after dinner. You approve recipes and manage guest links in the browser.
+
+### Draft-only capture
+
+For an integration that only submits new drafts, pair a draft token in Settings. It can upload a source card and create private drafts. For automated access to a protected Vercel deployment, the agent also needs a separately authorized project automation credential.
 
 Set `COOKBOOK_URL`, `COOKBOOK_AGENT_TOKEN`, and, when using Vercel Automation, `COOKBOOK_VERCEL_AUTOMATION_SECRET`. Use `bun --no-env-file scripts/capture.ts path/to/recipe.json path/to/source.jpg` so the agent process skips the checkout's owner environment file. You can omit the source photo for a cooking-chat draft.
 
@@ -53,7 +57,7 @@ Use **Share recipe** on the approved reader or **Share book** on the book cover.
 
 Open a saved recipe and choose **Log a cook**. Keep each attempt in its own entry with changes, a rating, and photos. If you edit a cook while an agent adds a photo, saving keeps both changes. If you both edit the same field, the editor shows both versions and asks which to keep. Search can find a draft by its cook notes or photo captions. Settings lets you set likes, avoids, equipment, and your own cooking notes. Open a learned observation’s cook feedback to see its source, then edit or forget the observation. The approved recipe content and guest links omit cook history and original images.
 
-Pair **Cooking agent** in Settings for recipe lookup and cook feedback. The bundled [Family Cookbook skill](skills/family-cookbook/SKILL.md) includes its own client. The [first-time setup guide](docs/setup.md) covers local setup, deployment, connecting Toolkit, and backup and restore. The [API reference](docs/api.md) lists owner, cooking-agent, and guest permissions.
+The [Family Cookbook skill](skills/family-cookbook/SKILL.md) includes its own client. The [API reference](docs/api.md) lists owner, cooking-agent and guest permissions.
 
 ## Private collection import
 

@@ -71,7 +71,8 @@
     --transcription-gap: clamp(2rem, 4vw, 3.5rem);
     max-width: 70rem;
   }
-  .guided-editor:has(.source-transcription) :is(.guide-heading, .editor-footer) {
+  .guided-editor:has(.source-transcription) .guide-heading { max-width: 40rem; }
+  .guided-editor:has(.source-transcription) .editor-footer {
     width: calc((100% - var(--transcription-gap)) / 2);
     margin-inline-start: auto;
   }

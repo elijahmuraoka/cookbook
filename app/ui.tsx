@@ -281,24 +281,26 @@ function recipeSteps(lines: string[]) {
   const steps: { instruction: string; details: string[] }[] = [];
   const numberPrefix = /^(\d+)[.)]\s+/;
   const bulletPrefix = /^[-*•]\s+(.+)/s;
-  // In a bullet-led paste, markers start steps and unmarked lines continue them.
+  // A paste can start with bulleted preparation, then switch to a numbered method.
+  // Unmarked lines in the bulleted opening continue its preceding instruction.
+  let methodStart = 0;
   if (bulletPrefix.test(lines[0] ?? "")) {
-    for (const line of lines) {
+    while (methodStart < lines.length && !numberPrefix.test(lines[methodStart])) {
+      const line = lines[methodStart++];
       const bullet = line.match(bulletPrefix);
       if (bullet) steps.push({ instruction: bullet[1], details: [] });
       else steps[steps.length - 1].instruction += " " + line;
     }
-    return steps;
   }
 
   const numbers = lines.flatMap(line => {
     const match = line.match(numberPrefix);
     return match ? [Number(match[1])] : [];
   });
-  const numbered = lines[0]?.match(numberPrefix)?.[1] === "1"
+  const numbered = lines[methodStart]?.match(numberPrefix)?.[1] === "1"
     && numbers.length > 1 && numbers.every((number, index) => number === index + 1);
 
-  for (let index = 0; index < lines.length; index++) {
+  for (let index = methodStart; index < lines.length; index++) {
     const line = lines[index];
     const prefix = line.match(numberPrefix);
     const instruction = prefix ? line.slice(prefix[0].length) : line;

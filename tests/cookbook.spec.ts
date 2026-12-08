@@ -313,15 +313,16 @@ test("cooking view keeps descriptions short and renders substeps and chef notes"
   await expect(page.locator(".method ul")).toHaveCount(0);
 
   const pasted = ["- Boil water.", "- Cook pasta.", "Tip: salt the water well.", "- Drain.", "* Toss with",
-    "butter and lemon.", "• Serve warm."];
+    "butter and lemon.", "• Serve warm.", "1. Pack leftovers.", "- Use a small container.", "2) Refrigerate."];
   expect((await page.request.put(base + "/api/recipes/" + id, {
     headers: { Origin: base }, data: { expectedRevision: 3, content: { ...content, method: pasted } },
   })).ok()).toBe(true);
   await page.reload();
   await expect(page.locator(".method > li")).toHaveText([
     "Boil water.", "Cook pasta. Tip: salt the water well.", "Drain.", "Toss with butter and lemon.", "Serve warm.",
+    "Pack leftovers.Use a small container.", "Refrigerate.",
   ]);
-  await expect(page.locator(".method ul")).toHaveCount(0);
+  await expect(page.locator(".method ul > li")).toHaveText(["Use a small container."]);
   const book = await (await page.request.get(base + "/api/book")).json();
   expect(book.recipes.find((recipe: { id: string }) => recipe.id === id).draft.method).toEqual(pasted);
 });
