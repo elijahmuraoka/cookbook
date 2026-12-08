@@ -27,6 +27,7 @@ export function reconcileDraft(base: Draft, mine: Draft, saved: Draft, choices: 
     method: field("Method", base.method, mine.method, saved.method),
     photos: field("Dish photos", base.photos, mine.photos, saved.photos),
     cover: field("Cover photo", base.cover, mine.cover, saved.cover),
+    chefNotes: field("Chef notes", base.chefNotes ?? "", mine.chefNotes ?? "", saved.chefNotes ?? ""),
     source: {
       credit: field("Source credit", base.source.credit, mine.source.credit, saved.source.credit),
       note: field("Review notes", base.source.note, mine.source.note, saved.source.note),

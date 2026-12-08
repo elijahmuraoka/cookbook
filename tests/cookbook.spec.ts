@@ -31,6 +31,101 @@ async function attach(page: Page, action: string, buffer: Buffer = image) {
   await (await selection).setFiles({ name: "sanitized.jpg", mimeType: "image/jpeg", buffer });
 }
 
+async function nextRecipeStep(page: Page) {
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+}
+
+async function openIngredientsStep(page: Page) {
+  await nextRecipeStep(page);
+  await nextRecipeStep(page);
+}
+
+async function openRecipeExtras(page: Page) {
+  await nextRecipeStep(page);
+  await page.getByText("Photos and original recipe", { exact: true }).click();
+}
+
+test("guides recipe entry by keyboard and saves an unfinished draft", async ({ page }, info) => {
+  const title = "Sunday soup " + info.project.name + " " + Date.now();
+  await openBook(page);
+  await page.getByRole("link", { name: "Add a recipe" }).click();
+  const name = page.getByLabel("Recipe name");
+  await name.press("Enter");
+  await expect(name).toBeFocused();
+  expect(await name.evaluate(input => (input as HTMLInputElement).validity.valueMissing)).toBe(true);
+  await name.fill("  ");
+  await name.press("Enter");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Enter a recipe name to continue.");
+  await name.fill(title);
+  await name.press("Enter");
+  await expect(page.getByRole("heading", { name: "How much does it make?" })).toBeFocused();
+  await page.getByLabel("Servings").fill("Serves 6");
+  await page.getByLabel("Time").fill("40 minutes");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(name).toHaveValue(title);
+  await nextRecipeStep(page);
+  await expect(page.getByLabel("Time")).toHaveValue("40 minutes");
+  await nextRecipeStep(page);
+  const ingredients = page.getByLabel("Ingredients");
+  await ingredients.fill("1 onion");
+  await ingredients.press("Enter");
+  await ingredients.pressSequentially("2 carrots");
+  await expect(ingredients).toHaveValue("1 onion\n2 carrots");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Draft saved privately.")).toBeVisible();
+  await page.getByRole("navigation", { name: "Cookbook navigation" }).getByRole("link", { name: "My recipes" }).click();
+  await page.getByRole("link", { name: title, exact: true }).click();
+  await expect(page.getByLabel("Recipe name")).toHaveValue(title);
+  await expect(page.getByLabel("Yield")).toHaveValue("Serves 6");
+  await expect(page.getByLabel("Ingredients")).toHaveValue("1 onion\n2 carrots");
+  await expect(page.getByLabel("Method")).toBeEmpty();
+});
+
+test("recovers pasted recipe lines and cooks from the newly saved draft", async ({ page, context }, info) => {
+  const title = "Pasted recipe " + info.project.name + " " + Date.now();
+  await openBook(page);
+  await page.getByRole("link", { name: "Add a recipe" }).click();
+  await page.getByLabel("Recipe name").fill(title);
+  await openIngredientsStep(page);
+  const ingredients = page.getByRole("textbox", { name: "Ingredients", exact: true });
+  const method = page.getByRole("textbox", { name: "Method", exact: true });
+  const saveDraft = page.getByRole("button", { name: "Save draft", exact: true });
+  const pasted = "2 carrots\n\n  " + "a".repeat(501);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await page.evaluate(value => navigator.clipboard.writeText(value), pasted);
+  await ingredients.press("ControlOrMeta+v");
+  await expect(ingredients).toHaveValue(pasted);
+  await method.fill("Peel the carrots.\nSlice them.");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await saveDraft.click();
+  await expect(ingredients).toBeFocused();
+  await expect(ingredients).toHaveAttribute("aria-invalid", "true");
+  await expect(ingredients).toHaveAccessibleDescription(/Ingredients line 3 is longer than 500 characters/);
+  await expect(ingredients).toHaveValue(pasted);
+  await ingredients.press("Enter");
+  await expect(ingredients).toHaveValue(pasted.slice(0, -1) + "\na");
+  await nextRecipeStep(page);
+  await expect(page.getByRole("textbox", { name: "Description", exact: true })).toHaveAccessibleDescription(/Introduce the dish/);
+  await expect(page.getByRole("textbox", { name: "Chef notes", exact: true })).toHaveAccessibleDescription(/Tips, substitutions/);
+  await saveDraft.click();
+  await page.getByRole("link", { name: "Cook from this draft" }).click();
+  await expect(page).toHaveURL(/#cook\//);
+  await expect(page.getByRole("checkbox", { name: "2 carrots", exact: true })).toBeVisible();
+  await expect(page.getByText("Slice them.", { exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "Edit recipe", exact: true }).click();
+  const tooMany = Array.from({ length: 100 }, (_, index) => "Step " + (index + 1)).join("\n") + "\n\nExtra";
+  await method.fill(tooMany);
+  await saveDraft.click();
+  await expect(method).toBeFocused();
+  await expect(method).toHaveAccessibleDescription(/Method has more than 100 nonblank lines. Line 102 is the first extra entry/);
+  await expect(method).toHaveValue(tooMany);
+  await method.press("Backspace");
+  await method.press("Backspace");
+  await saveDraft.click();
+  await expect(page.getByText("Draft saved privately.")).toBeVisible();
+});
+
 test("manual draft, upload recovery, approval, private edits and cooking", async ({ page, context }, info) => {
   const title = "Test tomato ragù " + info.project.name + " " + Date.now();
   await openBook(page);
@@ -41,9 +136,11 @@ test("manual draft, upload recovery, approval, private edits and cooking", async
   }
   await page.getByRole("link", { name: "Add a recipe" }).click();
   await page.getByLabel("Recipe name").fill(title);
-  await page.getByLabel("Description").fill("A sanitized fixture for browser verification.");
+  await openIngredientsStep(page);
   await page.getByLabel("Ingredients").fill("2 tomatoes\n1 teaspoon salt");
   await page.getByLabel("Method").fill("Chop the tomatoes.\nSimmer gently.");
+  await openRecipeExtras(page);
+  await page.getByLabel("Description").fill("A sanitized fixture for browser verification.");
   await page.getByLabel("Source credit").fill("Private synthetic credit");
 
   await attach(page, "Add photo", Buffer.from("invalid image"));
@@ -52,7 +149,7 @@ test("manual draft, upload recovery, approval, private edits and cooking", async
   await page.route("**/api/media", drop, { times: 1 });
   await attach(page, "Add photo");
   await expect(page.getByText(/Connection lost/)).toBeVisible();
-  await expect(page.getByLabel("Recipe name")).toHaveValue(title);
+  await expect(page.getByLabel("Source credit")).toHaveValue("Private synthetic credit");
   await attach(page, "Add photo");
   await expect(page.getByText("Cover photo", { exact: true })).toBeVisible();
   await page.getByLabel("Photo description").fill("Synthetic fixture for a dish photo");
@@ -109,16 +206,57 @@ test("manual draft, upload recovery, approval, private edits and cooking", async
   await expect(page).toHaveURL(readerUrl);
 });
 
+test("cooking view keeps descriptions short and renders substeps and chef notes", async ({ page }) => {
+  await openBook(page);
+  const base = new URL(page.url()).origin;
+  const id = randomUUID();
+  const content = {
+    title: "Sun-dried tomato, pork and spinach pasta",
+    summary: "A creamy pasta with tomatoes and pork. Spinach goes in at the end. This last sentence is provenance.",
+    duration: "35 minutes", yield: "Serves 4", ingredients: ["350 g pasta"],
+    method: ["Put on a pot of water.", "While those go, prep:", "Dice onion.", "Mince garlic.", "Chop cabbage.", "Cook the pork.", "- Break it up with a spoon."],
+    chefNotes: "Save a mug of pasta water to loosen the sauce.", photos: [], cover: null,
+    source: { credit: "", note: "Private review detail", photo: null },
+  };
+  const response = await page.request.put(base + "/api/recipes/" + id, { headers: { Origin: base }, data: { expectedRevision: 0, content } });
+  expect(response.ok()).toBe(true);
+  await page.goto("/#cook/" + id);
+  await expect(page.getByRole("heading", { name: content.title })).toBeVisible();
+  await expect(page.locator(".reader-lede")).toHaveText("A creamy pasta with tomatoes and pork. Spinach goes in at the end.");
+  await expect(page.locator(".method > li")).toHaveCount(3);
+  await expect(page.locator(".method > li > ul > li")).toHaveText(["Dice onion.", "Mince garlic.", "Chop cabbage.", "Break it up with a spoon."]);
+  await expect(page.getByRole("complementary", { name: "Chef notes" })).toHaveText(/Save a mug of pasta water/);
+  await expect(page.getByText("This last sentence is provenance.")).toBeHidden();
+  await page.getByText("More about this recipe").click();
+  await expect(page.getByText("This last sentence is provenance.")).toBeVisible();
+  await expect(page.getByText("Private review detail")).toHaveCount(0);
+
+  const numbered = ["1. Cook pasta: Bring salted water to a boil.", "Save a mug of pasta water.",
+    "2. Brown the pork: Heat the pan.", "Add ground pork.", "Cook until browned."];
+  const short = "Ground pork, sun-dried tomatoes and spinach in a creamy pasta sauce.";
+  const longer = "A longer description can preserve background on how the recipe was developed, which version the cook preferred, and the substitutions they tried on earlier occasions.";
+  const update = await page.request.put(base + "/api/recipes/" + id, {
+    headers: { Origin: base }, data: { expectedRevision: 1, content: { ...content, summary: short + " " + longer, method: numbered } },
+  });
+  expect(update.ok()).toBe(true);
+  await page.reload();
+  await expect(page.locator(".method > li")).toHaveCount(2);
+  await expect(page.locator(".method > li > ul > li")).toHaveText(numbered.filter(line => !/^\d/.test(line)));
+  await expect(page.locator(".reader-lede")).toHaveText(short);
+  await page.getByText("More about this recipe").click();
+  await expect(page.getByText(longer)).toBeVisible();
+});
+
 test("agent captures one private draft per request and cannot read or approve", async ({ page }, info) => {
   await openBook(page);
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByRole("radio", { name: "Olive" }).check();
+  await page.getByRole("radio", { name: "Garden green" }).check();
   await page.getByRole("button", { name: "Save appearance" }).click();
   await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
   const themes = [
-    { name: "Oxblood", accent: "#753b43" },
-    { name: "Ink blue", accent: "#354e61" },
-    { name: "Olive", accent: "#465439" },
+    { name: "Tomato", accent: "#a33728" },
+    { name: "Ink blue", accent: "#2f5478" },
+    { name: "Garden green", accent: "#396046" },
   ];
   for (const theme of themes) {
     await page.getByRole("radio", { name: theme.name }).check();
@@ -297,10 +435,13 @@ test("merge concurrent fields, cancel a stalled upload, and reject improper phot
   await openBook(page);
   await page.getByRole("link", { name: "Add a recipe" }).click();
   await page.getByLabel("Recipe name").fill("Merge and media fixture");
+  await openIngredientsStep(page);
   await page.getByLabel("Method").fill("Original step.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved privately.")).toBeVisible();
   const id = page.url().split("/").at(-1)!;
+  await page.goto("/#edit/" + id);
+  await expect(page.getByLabel("Recipe name")).toHaveValue("Merge and media fixture");
   const origin = new URL(page.url()).origin;
   const request = page.context().request;
   const book = await (await request.get(origin + "/api/book")).json();
@@ -350,8 +491,10 @@ test("returns to search and cooking checks and recovers a stale reader preview",
   await openBook(page);
   await page.getByRole("link", { name: "Add a recipe" }).click();
   await page.getByLabel("Recipe name").fill(title);
+  await openIngredientsStep(page);
   await page.getByLabel("Ingredients").fill("2 fillets\n1 tablespoon miso");
   await page.getByLabel("Method").fill("Brush the fish with miso.");
+  await openRecipeExtras(page);
   await attach(page, "Add photo");
   await page.getByRole("button", { name: "Save & preview" }).click();
   await page.getByRole("button", { name: "Approve this version" }).click();
@@ -434,13 +577,13 @@ test("previews and saves a custom accent across reloads, then resets to a preset
   expect(a11y.violations).toEqual([]);
 
   await page.getByRole("radio", { name: "Ink blue", exact: true }).check();
-  expect(await getAccent(".theme-preview")).toBe("#354e61");
+  expect(await getAccent(".theme-preview")).toBe("#2f5478");
   await save.click();
   await expect(page.getByText("Cookbook appearance saved.")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("radio", { name: "Ink blue", exact: true })).toBeChecked();
   await expect(hex).toHaveCount(0);
-  expect(await getAccent(".app")).toBe("#354e61");
+  expect(await getAccent(".app")).toBe("#2f5478");
 });
 
 test("turns through approved recipes and shares checks with the individual reader", async ({ page }, info) => {
@@ -456,8 +599,10 @@ test("turns through approved recipes and shares checks with the individual reade
       await expect(page.getByText("Draft saved privately.")).toBeVisible();
       continue;
     }
+    await openIngredientsStep(page);
     await page.getByLabel("Ingredients").fill("1 cup water");
     await page.getByLabel("Method").fill("Simmer with the lid on.");
+    await openRecipeExtras(page);
     await attach(page, "Add photo");
     await page.getByRole("button", { name: "Save & preview" }).click();
     await page.getByRole("button", { name: "Approve this version" }).click();
@@ -526,8 +671,10 @@ test("guests can read only the approved snapshot, and revoke stops text and phot
   await openBook(page);
   await page.getByRole("link", { name: "Add a recipe" }).click();
   await page.getByLabel("Recipe name").fill(title);
+  await openIngredientsStep(page);
   await page.getByLabel("Ingredients").fill("2 tomatoes");
   await page.getByLabel("Method").fill("Simmer gently.");
+  await openRecipeExtras(page);
   await page.getByLabel("Source credit").fill("Private family credit fixture");
   await attach(page, "Add photo");
   await attach(page, "Attach original card");

@@ -207,7 +207,7 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
     }
   }
   const filtered = entries.filter(({ recipe, content }) => matchesRecipe(search,
-    content.title, content.summary, content.ingredients, content.method, content.photos.map(photo => photo.alt),
+    content.title, content.summary, content.chefNotes ?? "", content.ingredients, content.method, content.photos.map(photo => photo.alt),
     reader ? [] : [recipe.draft.source.credit, recipe.draft.source.photo?.alt ?? ""],
     reader ? [] : recipe.draft.source.references?.map(photo => photo.alt) ?? [],
     recipeCooks.get(recipe.id)?.flatMap(cook => [cook.changes, cook.notes, ...cook.photos.map(photo => photo.alt)]) ?? []));
@@ -263,16 +263,72 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
   </main>;
 }
 
-export function RecipeReader({ content, backHref, backLabel, preview = false, approval, actionHref, actionLabel = "Edit recipe", savedChecks, onChecked, pageTurns, mediaBase, share, journal }: {
+function splitDescription(summary: string) {
+  const sentences = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(summary)];
+  const firstEnd = sentences[1]?.index ?? summary.length;
+  const secondEnd = sentences[2]?.index ?? summary.length;
+  const preferredLength = 180;
+  const end = secondEnd <= preferredLength ? secondEnd : firstEnd;
+  if (end <= preferredLength) return [summary.slice(0, end).trim(), summary.slice(end).trim()];
+
+  // Imported descriptions can have an entire paragraph in one sentence.
+  // Keep the full wording available when a shorter excerpt is necessary.
+  const excerpt = summary.slice(0, preferredLength).replace(/\s+\S*$/, "").trim();
+  return [excerpt + "…", summary];
+}
+
+function recipeSteps(lines: string[]) {
+  const steps: { instruction: string; details: string[] }[] = [];
+  const numberPrefix = /^(\d+)[.)]\s+/;
+  const numbers = lines.flatMap(line => {
+    const match = line.match(numberPrefix);
+    return match ? [Number(match[1])] : [];
+  });
+  const numbered = lines[0]?.match(numberPrefix)?.[1] === "1"
+    && numbers.length > 1 && numbers.every((number, index) => number === index + 1);
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const prefix = line.match(numberPrefix);
+    const instruction = prefix ? line.slice(prefix[0].length) : line;
+    const bullet = line.match(/^[-*•]\s+(.+)/s);
+    const previous = steps.at(-1);
+    if (previous && (bullet || (numbered && !prefix))) {
+      previous.details.push(bullet?.[1] ?? line);
+      continue;
+    }
+    const step = { instruction: bullet?.[1] ?? instruction, details: [] as string[] };
+    steps.push(step);
+
+    // Older imports split prep lists across plain lines. Group a short
+    // run of single-action prep instructions after an explicit lead-in.
+    if (!numbered && /\b(?:prep|prepare)(?: (?:the )?(?:veg|vegetables))?:$/i.test(instruction)) {
+      const details: string[] = [];
+      for (const line of lines.slice(index + 1, index + 6)) {
+        if (!/^(?:dice|mince|chop|slice|peel|trim|grate|shred)\b[^:;.!?]{1,45}\.?$/i.test(line)
+          || /\b(?:then|until|while|and)\b/i.test(line)) break;
+        details.push(line);
+      }
+      if (details.length >= 2) {
+        step.details = details;
+        index += details.length;
+      }
+    }
+  }
+  return steps;
+}
+
+export function RecipeReader({ content, backHref, backLabel, preview = false, approval, actionHref, actionLabel = "Edit recipe", savedChecks, onChecked, pageTurns, pageHandles, mediaBase, share, journal }: {
   content: ReaderContent; backHref?: string; backLabel?: string; preview?: boolean;
   approval?: React.ReactNode; actionHref?: string; actionLabel?: string; savedChecks?: number[];
-  pageTurns?: React.ReactNode; share?: React.ReactNode; mediaBase?: string; journal?: React.ReactNode;
+  pageTurns?: React.ReactNode; pageHandles?: React.ReactNode; share?: React.ReactNode; mediaBase?: string; journal?: React.ReactNode;
   onChecked?: (checked: number[]) => void;
 }) {
   const [checks, setChecks] = useState<number[]>([]);
   const checked = savedChecks ?? checks;
   const cover = coverOf(content);
   const otherPhotos = content.photos.filter(photo => photo.id !== cover?.id);
+  const [description, background] = splitDescription(content.summary);
 
   function changeChecks(next: number[]) {
     if (onChecked) onChecked(next);
@@ -287,6 +343,7 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
     {share}
     {preview && <section className="preview-banner" aria-label="Reader preview">{approval}</section>}
     <div className={pageTurns ? "book-sheet" : undefined}>
+    {pageHandles}
     <header className={"recipe-spread" + (cover ? " with-cover" : "")}>
       <div className="recipe-intro">
         <h1>{content.title}</h1>
@@ -294,7 +351,7 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
           {content.duration && <div><dt>Time</dt><dd>{content.duration}</dd></div>}
           {content.yield && <div><dt>Yield</dt><dd>{content.yield}</dd></div>}
         </dl>}
-        {content.summary && <p className="reader-lede">{content.summary}</p>}
+        {description && <p className="reader-lede">{description}</p>}
       </div>
       {cover && <Photo className="reader-hero" photo={cover} mediaBase={mediaBase} eager />}
     </header>
@@ -318,9 +375,14 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
       </section>
       <section id="method" tabIndex={-1} aria-labelledby="method-heading">
         <h2 id="method-heading">Method</h2>
-        {content.method.length ? <ol className="method" role="list">{content.method.map((line, index) =>
-          <li key={index}><span aria-hidden="true">{index + 1}</span><p>{line}</p></li>)}</ol>
-          : <p className="quiet">No steps added.</p>}
+        {content.method.length ? <ol className="method">{recipeSteps(content.method).map(({ instruction, details }, index) =>
+          <li key={index}>{instruction}
+            {!!details.length && <ul>{details.map((detail, subIndex) => <li key={subIndex}>{detail}</li>)}</ul>}
+          </li>)}</ol> : <p className="quiet">No steps added.</p>}
+        {content.chefNotes && <aside className="chef-notes" aria-label="Chef notes">
+          <h3>Chef notes</h3><p>{content.chefNotes}</p>
+        </aside>}
+        {background && <details className="recipe-background"><summary>More about this recipe</summary><p>{background}</p></details>}
       </section>
     </div>
     {otherPhotos.length > 0 && <section className="reader-gallery"><h2>Photos</h2>

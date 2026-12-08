@@ -254,7 +254,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
 
   return <>
     <section className="agent-settings" aria-labelledby="taste-title">
-      <h2 id="taste-title">Cooking preferences</h2>
+      <h2 id="taste-title" tabIndex={-1}>Cooking preferences</h2>
       <form className="journal-form" onSubmit={event => {
         event.preventDefault();
         void perform(async () => {
@@ -317,7 +317,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
       </div>}
     </section>
     <section className="agent-settings" aria-labelledby="cooking-pair-title">
-      <h2 id="cooking-pair-title">Cooking agent</h2>
+      <h2 id="cooking-pair-title" tabIndex={-1}>Cooking agent</h2>
       <p className="lede">Connect a trusted agent to read recipes and save drafts, cook photos, and feedback.</p>
       <div className="inline-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={() => void perform(async () => {

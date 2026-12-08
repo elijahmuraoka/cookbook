@@ -20,7 +20,7 @@ Guest GET routes are `guest/{token}` and `guest/{token}/{photoId}`. A snapshot c
 
 ## Writes and retries
 
-- Save a recipe as `{ expectedRevision, content }`. Content includes title, summary, duration, yield, ingredients, method, photos, cover, and source. Read an existing record before editing it. For a new record, generate a UUID and use revision 0.
+- Save a recipe as `{ expectedRevision, content }`. Content includes title, summary, duration, yield, ingredients, method, photos, cover, source, and optional `chefNotes`. Chef notes appear in the approved reader. Omit the field to preserve existing notes or send an empty string to clear them. Read an existing record before editing it. For a new record, generate a UUID and use revision 0.
 - Capture accepts a `recipe` JSON field and an optional `sourcePhoto` still image. The JSON needs `requestId` and `title`. Use the same UUID and fields on a retry. Reusing the UUID for different content returns 409.
 - Upload multipart `image` to `media`. Use `kind=source` for the original recipe card. The default dish upload returns its display ID and a private original ID. Cards, original bytes, and cook photos require authorized access.
 - Save a cook as `{ expectedRevision, content: { recipeId, cookedOn, changes, notes, rating, photos } }`. Use an ISO date or null, and a rating from 1 to 5 or null. Photos have an ID, `alt` caption, and optional `original`. Each attempt has its own UUID. Revisions detect stale edits, and retrying the same result keeps its revision.

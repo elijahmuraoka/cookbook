@@ -1,6 +1,15 @@
 # Set up your own cookbook
 
-You need Git access to this repository, Bun, and Node.js 24 or a compatible newer version. Start from a clean checkout of the cookbook revision you want to run. The file-backed setup below uses your machine and an ordinary directory for data. Vercel and cloud storage are optional.
+You need Git, Bun, and Node.js 24. The local setup stores your recipes and original photos in a folder on your machine. Vercel and cloud storage are optional.
+
+```sh
+git clone https://github.com/elijahmuraoka/cookbook.git
+cd cookbook
+```
+
+To ask your agent to guide the setup, give it this prompt.
+
+> Clone https://github.com/elijahmuraoka/cookbook.git and use docs/setup.md from that checkout to start my private cookbook on this computer. Tell me where to find my owner key so I can sign in myself. Help me pair your cooking token, save a sample recipe, and show me where it appears in the browser.
 
 ## Run a private cookbook locally
 
@@ -15,13 +24,20 @@ bun run start --hostname 127.0.0.1 --port 3000
 
 Setup keeps the data outside the checkout in `~/cookbook-data` by default. Pass a different empty directory as an argument, for example `bun run setup:local "$HOME/family-recipes"`. Open `.env.local` in a local editor and copy the `COOKBOOK_OWNER_KEY` into your password manager. Open [the local cookbook](http://127.0.0.1:3000), sign in, name the book, and save a draft with **Add a recipe**. Reload to confirm it persisted.
 
-If setup is interrupted, rerun the same commands. An existing valid `.env.local` keeps its key and data location. If the script reports an incomplete environment file left by an older setup, review it locally and recover any existing key and data path. If the file is empty and you have never created a cookbook in this checkout, move it aside and rerun setup. If port 3000 is already in use, choose a different port and use that same URL for any local agent. For access from other devices, place the local app behind an authenticated private HTTPS route such as Tailscale Serve.
+If setup is interrupted, rerun the same commands. An existing valid `.env.local` keeps its key and data location. If the script reports an incomplete environment file left by an older setup, review it locally and recover any existing key and data path. If the file is empty and you have never created a cookbook in this checkout, move it aside and rerun setup. If port 3000 is already in use, choose a different port and use that same URL for any local agent.
+
+### Where the book lives
+
+The server owns the data directory. It holds the collection in `cookbook/v1.json` and uploaded files in `cookbook/media/`. The browser and agent both use the server API. The whole collection document currently has a 1,500,000-byte limit. Photo files are stored separately. Use a persistent local disk for a single instance, and back up both parts together using the commands below.
+
+Loopback works on the host computer. For a phone on your tailnet, run `tailscale serve --bg http://127.0.0.1:3000` on that host, open its printed HTTPS URL on the phone, and sign in with the same owner key. The host must be awake and running the server. Check that the tailnet grants access only to the intended devices or people. A guest outside the tailnet needs a reachable guest origin. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
 
 ## Connect an agent
 
 1. In **Settings → Cooking agent**, choose **Pair a cooking agent**. Put the new token into the agent's secret store as `COOKBOOK_AGENT_TOKEN`. Set `COOKBOOK_URL` to the app URL the agent itself can reach.
-2. Install the cookbook's bundled skill on that agent. For Hermes with Tomoji Toolkit, run `tomoji skills install --external "$COOKBOOK_REPO_URL" --skill family-cookbook --hermes --dry-run` with the repository URL your agent host can access. Check the selected target, then rerun the same command without `--dry-run`. Start a fresh conversation and ask for help using an ingredient already in the test draft.
-3. Ask the agent to save a private sample recipe. Open **My recipes** in the browser and verify it appears once. Keep the owner key out of the agent's environment. The cooking token can read your cookbook and write drafts, photos, and cook records. Approving or sharing recipes, revoking access, and editing declared preferences use the owner session.
+2. Install the cookbook's bundled skill on that agent. For Hermes with Tomoji Toolkit, first run `hermes config path` and confirm it points to the profile you want to use. Hermes needs a working native runtime for Toolkit to verify skill protection. Preview the install with `tomoji skills install --external https://github.com/elijahmuraoka/cookbook.git --skill family-cookbook --hermes --dry-run`. Use your fork's URL if applicable.
+3. If Toolkit shows a Hermes managed-root plan, add its printed directory under `skills.external_dirs` in that profile's `config.yaml`. Keep the existing entries. Rerun the install command without `--dry-run` and confirm the selected skill.
+4. Start a fresh conversation and ask for help using an ingredient in the test draft. Ask the agent to save a private sample recipe. Open **My recipes** in the browser and verify it appears once. Keep the owner key out of the agent's environment. The cooking token can read your cookbook and write drafts, photos, and cook records. Approving or sharing recipes, revoking access, and editing declared preferences use the owner session.
 
 For a transport check before connecting the skill, run the included command with sample data. Use a shell that receives only the agent credentials from your secret store. The `--no-env-file` flag keeps Bun from loading the checkout's owner key into the agent process. The script prints the draft URL.
 
@@ -42,7 +58,15 @@ On a protected Vercel project, also grant the agent a separate server-side Verce
 
 Create or select a project you control, and configure Deployment Protection for all URLs before bringing in personal data. Connect a **private** Vercel Blob store. Set the project’s production `COOKBOOK_OWNER_KEY` and `BLOB_READ_WRITE_TOKEN` through the environment settings. Use a separate store or file-backed data for staging. Record the app revision with the deployment so the tested build can be identified later.
 
-Guest sharing is optional. Keep the production owner's app protected. For guest sharing, configure `COOKBOOK_GUEST_ORIGIN` for a separate, HTTPS guest entry point that forwards the read-only share page, guest snapshot and photo API, and required static assets. Keep the relay's authentication server-side. With sample content, confirm a signed-out guest can read the intended edition, the owner routes stay private, and turning off the link revokes access to that edition and its photos.
+## Share approved recipes
+
+Keep the owner app protected. Create a separate public project on the same Vercel team and set its root directory to `guest-relay`. Set `COOKBOOK_PRIVATE_ORIGIN` on the relay to the owner's HTTPS origin. Keep Secure Backend Access with OIDC Federation enabled on the relay project. In the owner project's **Deployment Protection → Trusted Sources**, add the guest project and limit its rule to production calling production.
+
+To use the relay's short-lived project identity, leave `COOKBOOK_RELAY_AUTOMATION_SECRET` unset. An existing relay with a dedicated Vercel Automation credential can keep using that server-only setting.
+
+Vercel can classify the first deployment in an empty project as production even when the CLI requests preview. Use an existing protected staging project for preview rehearsals. For a planned first production release, use `vercel deploy --prod --skip-domain` to stage it without assigning the production domain. Check the deployment and promote it when you're ready to serve guests.
+
+Set `COOKBOOK_GUEST_ORIGIN` on the owner app to the relay's HTTPS origin and deploy that change. Create a link for an approved sample. In a signed-out browser, open the link and its photo. Check that the relay rejects owner paths and that the sample reflects the approved edition. Turn off the link and reload both the page and the photo. Both requests should fail.
 
 ## Rehearse backup, restore, and rollback
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { blankDraft, maxUploadBytes, type Draft, type Media } from "../lib/model";
+import "./guided-editor.css";
+import { blankDraft, maxLineLength, maxRecipeLines, maxUploadBytes, type Draft, type Media } from "../lib/model";
 import { smallerPhoto } from "./photo-upload";
 import { reconcileDraft, type Choice } from "../lib/reconcile";
 import { ApiError, ConflictChoices, Notice, Photo, request, type BookView, type OwnerRecipe } from "./ui";
@@ -10,13 +11,64 @@ function asLines(value: string) {
   return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 }
 
+type LineField = "Ingredients" | "Method";
+type LineIssue = { field: LineField; message: string; caret: number };
+
+function firstLineIssue(field: LineField, value: string): LineIssue | undefined {
+  let entries = 0;
+  let start = 0;
+  // Textareas normalize line breaks to LF, including when pasting Windows text.
+  for (const [index, line] of value.split("\n").entries()) {
+    const trimmed = line.trim();
+    const number = index + 1;
+    if (trimmed) {
+      entries++;
+      if (entries > maxRecipeLines) {
+        return { field, caret: start, message: `${field} has more than ${maxRecipeLines} nonblank lines. Line ${number} is the first extra entry. Combine or remove entries to fit.` };
+      }
+      if (trimmed.length > maxLineLength) {
+        const caret = start + line.indexOf(trimmed) + maxLineLength;
+        return { field, caret, message: `${field} line ${number} is longer than ${maxLineLength} characters. Shorten it or split it into two lines.` };
+      }
+    }
+    start += line.length + 1;
+  }
+}
+
+const guideSteps = [
+  { name: "Name", question: "What are you making?" },
+  { name: "Servings and time", question: "How much does it make?" },
+  { name: "Ingredients and method", question: "How do you make it?" },
+  { name: "Finishing touches", question: "Anything to add?" },
+];
+
 export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, journal }: {
   recipe?: OwnerRecipe; id: string; onSaved: (recipe: OwnerRecipe) => void;
   onDirty: (dirty: boolean) => void; onExpired: () => void; go: (hash: string) => void; journal?: React.ReactNode;
 }) {
+  const [step, setStep] = useState<number | null>(recipe ? null : 0);
+  const guided = step !== null;
+  const lastStep = guideSteps.length - 1;
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const movedStep = useRef(false);
+  useEffect(() => {
+    if (!movedStep.current) return;
+    movedStep.current = false;
+    stepHeading.current?.focus();
+  }, [step]);
+
   const [draft, setDraft] = useState<Draft>(recipe?.draft ?? blankDraft);
   const [ingredients, setIngredients] = useState(recipe?.draft.ingredients.join("\n") ?? "");
   const [method, setMethod] = useState(recipe?.draft.method.join("\n") ?? "");
+  const [lineIssue, setLineIssue] = useState<LineIssue>();
+  const ingredientsInput = useRef<HTMLTextAreaElement>(null);
+  const methodInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!lineIssue) return;
+    const input = lineIssue.field === "Ingredients" ? ingredientsInput.current : methodInput.current;
+    input?.focus();
+    input?.setSelectionRange(lineIssue.caret, lineIssue.caret);
+  }, [lineIssue]);
   const [revision, setRevision] = useState(recipe?.revision ?? 0);
   const [conflict, setConflict] = useState<OwnerRecipe>();
   const [choices, setChoices] = useState<Record<string, Choice>>({});
@@ -49,16 +101,48 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
     onDirty(true);
   }
 
+  function updateLines(field: LineField, value: string) {
+    if (field === "Ingredients") setIngredients(value);
+    else setMethod(value);
+    if (lineIssue?.field === field) setLineIssue(undefined);
+    setMessage("");
+    onDirty(true);
+  }
+
+  function moveTo(next: number) {
+    setLineIssue(undefined);
+    setError("");
+    setMessage("");
+    movedStep.current = true;
+    setStep(next);
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || conflict || saving.current) return;
+    const action = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
+    const advance = guided && step < lastStep && action !== "save";
     if (!workingContent.title.trim()) {
-      setError("Enter a recipe name before saving.");
+      setError(advance ? "Enter a recipe name to continue." : "Enter a recipe name before saving.");
       recipeName.current?.focus();
       return;
     }
+    if (!advance || step === 2) {
+      const issue = firstLineIssue("Ingredients", ingredients) ?? firstLineIssue("Method", method);
+      if (issue) {
+        if (guided) setStep(2);
+        setError("");
+        setMessage("");
+        setLineIssue(issue);
+        return;
+      }
+    }
+    if (advance) {
+      moveTo(step + 1);
+      return;
+    }
     saving.current = true;
-    const preview = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "preview";
+    const preview = action === "preview" || (guided && !action);
     setBusy("save"); setError(""); setMessage(""); setConflict(undefined);
     try {
       const result = await request<OwnerRecipe>("recipes/" + id, "PUT", { expectedRevision: revision, content: workingContent });
@@ -146,98 +230,144 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
     }
   }
 
-  return <main tabIndex={-1} className="shell workspace">
+  const yieldField = <label className="field">{guided ? "Servings" : "Yield"}
+    <input maxLength={70} value={draft.yield} placeholder="Serves 4" onChange={e => update({ yield: e.target.value })} />
+  </label>;
+  const timeField = <label className="field">Time
+    <input maxLength={70} value={draft.duration} placeholder="1 hour, 20 minutes" onChange={e => update({ duration: e.target.value })} />
+  </label>;
+  const descriptionField = <label className="field"><span id="description-label">Description</span>
+      <textarea rows={3} maxLength={1200} value={draft.summary} aria-labelledby="description-label" aria-describedby="description-help" onChange={e => update({ summary: e.target.value })} />
+      <span className="quiet" id="description-help">Introduce the dish in one or two sentences.</span>
+    </label>;
+
+  const mediaFields = <aside className="editor-side">
+    <section aria-labelledby="dish-photos">
+      <h2 id="dish-photos">Dish photos</h2><p className="quiet">Choose a cover for the reader’s recipe card.</p>
+      <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden onChange={selected} />
+      <div className="media-grid">{draft.photos.map((photo, index) =>
+        <figure key={photo.id} className="media-item">
+          <Photo photo={photo} />
+          <figcaption>{photo.id === draft.cover ? "Cover photo" : "Photo " + (index + 1)}</figcaption>
+          <label className="field small">Photo description<input value={photo.alt} maxLength={500}
+            onChange={event => update({ photos: draft.photos.map(item => item.id === photo.id ? { ...item, alt: event.target.value } : item) })} /></label>
+          <div className="photo-actions">
+            {photo.id !== draft.cover && <button type="button" className="text-button" aria-label={"Make photo " + (index + 1) + " cover"}
+              onClick={() => update({ cover: photo.id })}>Make cover</button>}
+            <button type="button" className="text-button" aria-label={"Replace photo " + (index + 1)}
+              onClick={() => choose(photo.id)} disabled={!!busy}>Replace</button>
+            <button type="button" className="text-button" aria-label={"Remove photo " + (index + 1)}
+              onClick={() => {
+                const photos = draft.photos.filter(item => item.id !== photo.id);
+                setRemoved({ photo, index, wasCover: draft.cover === photo.id });
+                update({ photos, cover: draft.cover === photo.id ? photos[0]?.id ?? null : draft.cover });
+              }} disabled={!!busy}>Remove</button>
+          </div>
+        </figure>)}</div>
+      {!draft.photos.length && <p className="placeholder">You can save a draft without a photo.</p>}
+      <button type="button" className="button secondary" onClick={() => choose("new")} disabled={!!busy || draft.photos.length >= 8}>Add photo <span aria-hidden="true">＋</span></button>
+      {removed && <button type="button" className="text-button undo" disabled={!!busy} onClick={() => {
+        const photos = [...draft.photos];
+        if (photos.length < 8 && !photos.some(item => item.id === removed.photo.id)) photos.splice(removed.index, 0, removed.photo);
+        update({ photos, cover: removed.wasCover && photos.some(item => item.id === removed.photo.id) ? removed.photo.id : draft.cover });
+        setRemoved(undefined);
+      }}>Undo removal</button>}
+    </section>
+    <section className="source-section" aria-labelledby="original">
+      <h2 id="original">Original recipe</h2>
+      <p className="quiet">Your original, credit, and notes stay in your private cookbook.</p>
+      {draft.source.photo && <details className="source-photo"><summary>View handwritten card</summary>
+        <Photo photo={draft.source.photo} />
+        <a href={"/api/media/" + draft.source.photo.id} className="back" target="_blank" rel="noopener">Open full-size card in a new tab</a>
+      </details>}
+      <div className="photo-actions">
+        <button type="button" className="text-button" disabled={!!busy} onClick={() => choose("source")}>
+          {draft.source.photo ? "Replace original card" : "Attach original card"}</button>
+        {draft.source.photo && <button type="button" className="text-button" disabled={!!busy} onClick={() => {
+          setRemovedSource(draft.source.photo);
+          update({ source: { ...draft.source, photo: null } });
+        }}>Remove original</button>}
+        {removedSource && !draft.source.photo && <button type="button" className="text-button" disabled={!!busy} onClick={() => {
+          update({ source: { ...draft.source, photo: removedSource } });
+          setRemovedSource(null);
+        }}>Undo removal</button>}
+      </div>
+      {!!draft.source.references?.length && <div className="media-grid">{draft.source.references.map((photo, index) =>
+        <figure key={photo.id} className="media-item">
+          <Photo photo={photo} decorative />
+          <label className="field">Reference photo {index + 1} caption
+            <input maxLength={500} value={photo.alt} onChange={event => update(current => ({
+              source: { ...current.source, references: current.source.references?.map(item =>
+                item.id === photo.id ? { ...item, alt: event.target.value } : item) },
+            }))} />
+          </label>
+          <button type="button" className="text-button" onClick={() => update(current => ({
+            source: { ...current.source, references: current.source.references?.filter(item => item.id !== photo.id) },
+          }))}>Remove reference {index + 1}</button>
+        </figure>)}</div>}
+      {(draft.source.references?.length ?? 0) < 8 && <button type="button" className="text-button" disabled={!!busy}
+        onClick={() => choose("reference")}>Attach a private reference photo</button>}
+      <label className="field">Source credit<input maxLength={500} value={draft.source.credit} onChange={e => update({ source: { ...draft.source, credit: e.target.value } })} /></label>
+      <label className="field">Review notes<textarea rows={3} maxLength={1500} value={draft.source.note} onChange={e => update({ source: { ...draft.source, note: e.target.value } })} /></label>
+    </section>
+  </aside>;
+
+  return <main tabIndex={-1} className={"shell workspace" + (guided ? " guided-editor" : "")}>
     <div className="recipe-links">
       <a href="#library" className="back">← My recipes</a>
-      {recipe && !recipe.published && <a href={"#cook/" + id} className="back">Cook from this draft</a>}
-      {recipe?.published && <a href={"#read/" + recipe.id} className="back">Open reader version</a>}
+      {!guided && recipe && !recipe.published && <a href={"#cook/" + id} className="back">Cook from this draft</a>}
+      {!guided && recipe?.published && <a href={"#read/" + recipe.id} className="back">Open reader version</a>}
     </div>
-    <div className="page-lead">
+    {guided ? <header className="guide-heading">
+      <div className="guide-progress" aria-hidden="true">{guideSteps.map((item, index) =>
+        <span key={item.name} data-filled={index <= step} />)}</div>
+      <p className="guide-position" id="guide-position">Step {step + 1} of {guideSteps.length} · {guideSteps[step].name}</p>
+      <h1 ref={stepHeading} tabIndex={-1} aria-describedby="guide-position">{guideSteps[step].question}</h1>
+      {step === 0 && <p className="quiet">A recipe name is enough to start. Add the rest when you have it.</p>}
+      {step === 1 && <p className="quiet">Add what you know. You can fill in the rest later.</p>}
+      {step === lastStep && <p className="quiet">These details are optional.</p>}
+    </header> : <div className="page-lead">
       <h1>{recipe?.draft.title || "Add a recipe"}</h1>
       {recipe?.fromAgent && <p className="quiet">Draft from agent</p>}
-    </div>
+    </div>}
     <form onSubmit={save}>
     <fieldset className="editor" disabled={busy === "save"}>
       <section className="editor-main" aria-label="Recipe details">
-        <label className="field">Recipe name<input ref={recipeName} required maxLength={140} value={draft.title} placeholder="Sunday tomato ragù" onChange={e => update({ title: e.target.value })} /></label>
-        <label className="field">Description<textarea rows={3} maxLength={1200} value={draft.summary} onChange={e => update({ summary: e.target.value })} /></label>
-        <div className="paired-fields">
-          <label className="field">Time<input maxLength={70} value={draft.duration} placeholder="1 hour, 20 minutes" onChange={e => update({ duration: e.target.value })} /></label>
-          <label className="field">Yield<input maxLength={70} value={draft.yield} placeholder="Serves 4" onChange={e => update({ yield: e.target.value })} /></label>
-        </div>
-        <label className="field">Ingredients<textarea rows={7} value={ingredients} placeholder={"One ingredient per line"} onChange={e => { setIngredients(e.target.value); setMessage(""); onDirty(true); }} /></label>
-        <label className="field">Method<textarea rows={9} value={method} placeholder="One step per line" onChange={e => { setMethod(e.target.value); setMessage(""); onDirty(true); }} /></label>
+        {(!guided || step === 0) && <label className="field">Recipe name<input ref={recipeName} required maxLength={140}
+          value={draft.title} placeholder="Sunday tomato ragù" onChange={e => {
+            if (!draft.title.trim()) setError("");
+            update({ title: e.target.value });
+          }} /></label>}
+        {!guided && descriptionField}
+        {(!guided || step === 1) && <div className="paired-fields">
+          {guided ? yieldField : timeField}
+          {guided ? timeField : yieldField}
+        </div>}
+        {(!guided || step === 2) && <>
+          <label className="field"><span id="ingredients-label">Ingredients</span>
+            {guided && <span className="guide-hint" id="ingredients-hint">List one ingredient per line, including the amount.</span>}
+            <textarea ref={ingredientsInput} aria-labelledby="ingredients-label" aria-invalid={lineIssue?.field === "Ingredients" || undefined}
+              aria-describedby={lineIssue?.field === "Ingredients" ? "line-error" : guided ? "ingredients-hint" : undefined} rows={guided ? 4 : 7} value={ingredients} placeholder={guided ? "2 cups flour" : "One ingredient per line"}
+              onChange={e => updateLines("Ingredients", e.target.value)} />
+            {lineIssue?.field === "Ingredients" && <span role="alert" className="notice error" id="line-error">{lineIssue.message}</span>}</label>
+          <label className="field"><span id="method-label">Method</span>
+            {guided && <span className="guide-hint" id="method-hint">Write one step per line. Start a smaller step with a dash.</span>}
+            <textarea ref={methodInput} aria-labelledby="method-label" aria-invalid={lineIssue?.field === "Method" || undefined}
+              aria-describedby={lineIssue?.field === "Method" ? "line-error" : guided ? "method-hint" : undefined} rows={guided ? 5 : 9} value={method} placeholder={guided ? "Mix the flour and water." : "One main step per line. Use a dash for a substep."}
+              onChange={e => updateLines("Method", e.target.value)} />
+            {lineIssue?.field === "Method" && <span role="alert" className="notice error" id="line-error">{lineIssue.message}</span>}</label>
+        </>}
+        {guided && step === lastStep && descriptionField}
+        {(!guided || step === lastStep) && <label className="field"><span id="chef-notes-label">Chef notes</span>
+          <textarea rows={guided ? 3 : 4} maxLength={1500} value={draft.chefNotes ?? ""} aria-labelledby="chef-notes-label" aria-describedby="chef-notes-help"
+            onChange={e => update({ chefNotes: e.target.value })} />
+          <span className="quiet" id="chef-notes-help">Tips, substitutions, or make-ahead advice. These appear with the approved recipe.</span>
+        </label>}
       </section>
-      <aside className="editor-side">
-        <section aria-labelledby="dish-photos">
-          <h2 id="dish-photos">Dish photos</h2><p className="quiet">Choose a cover for the reader’s recipe card.</p>
-          <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden onChange={selected} />
-          <div className="media-grid">{draft.photos.map((photo, index) =>
-            <figure key={photo.id} className="media-item">
-              <Photo photo={photo} />
-              <figcaption>{photo.id === draft.cover ? "Cover photo" : "Photo " + (index + 1)}</figcaption>
-              <label className="field small">Photo description<input value={photo.alt} maxLength={500}
-                onChange={event => update({ photos: draft.photos.map(item => item.id === photo.id ? { ...item, alt: event.target.value } : item) })} /></label>
-              <div className="photo-actions">
-                {photo.id !== draft.cover && <button type="button" className="text-button" aria-label={"Make photo " + (index + 1) + " cover"}
-                  onClick={() => update({ cover: photo.id })}>Make cover</button>}
-                <button type="button" className="text-button" aria-label={"Replace photo " + (index + 1)}
-                  onClick={() => choose(photo.id)} disabled={!!busy}>Replace</button>
-                <button type="button" className="text-button" aria-label={"Remove photo " + (index + 1)}
-                  onClick={() => {
-                    const photos = draft.photos.filter(item => item.id !== photo.id);
-                    setRemoved({ photo, index, wasCover: draft.cover === photo.id });
-                    update({ photos, cover: draft.cover === photo.id ? photos[0]?.id ?? null : draft.cover });
-                  }} disabled={!!busy}>Remove</button>
-              </div>
-            </figure>)}</div>
-          {!draft.photos.length && <p className="placeholder">You can save a draft without a photo.</p>}
-          <button type="button" className="button secondary" onClick={() => choose("new")} disabled={!!busy || draft.photos.length >= 8}>Add photo <span aria-hidden="true">＋</span></button>
-          {removed && <button type="button" className="text-button undo" disabled={!!busy} onClick={() => {
-            const photos = [...draft.photos];
-            if (photos.length < 8 && !photos.some(item => item.id === removed.photo.id)) photos.splice(removed.index, 0, removed.photo);
-            update({ photos, cover: removed.wasCover && photos.some(item => item.id === removed.photo.id) ? removed.photo.id : draft.cover });
-            setRemoved(undefined);
-          }}>Undo removal</button>}
-        </section>
-        <section className="source-section" aria-labelledby="original">
-          <h2 id="original">Original recipe</h2>
-          <p className="quiet">Your original, credit, and notes stay in your private cookbook.</p>
-          {draft.source.photo && <details className="source-photo"><summary>View handwritten card</summary>
-            <Photo photo={draft.source.photo} />
-            <a href={"/api/media/" + draft.source.photo.id} className="back" target="_blank" rel="noopener">Open full-size card in a new tab</a>
-          </details>}
-          <div className="photo-actions">
-            <button type="button" className="text-button" disabled={!!busy} onClick={() => choose("source")}>
-              {draft.source.photo ? "Replace original card" : "Attach original card"}</button>
-            {draft.source.photo && <button type="button" className="text-button" disabled={!!busy} onClick={() => {
-              setRemovedSource(draft.source.photo);
-              update({ source: { ...draft.source, photo: null } });
-            }}>Remove original</button>}
-            {removedSource && !draft.source.photo && <button type="button" className="text-button" disabled={!!busy} onClick={() => {
-              update({ source: { ...draft.source, photo: removedSource } });
-              setRemovedSource(null);
-            }}>Undo removal</button>}
-          </div>
-          {!!draft.source.references?.length && <div className="media-grid">{draft.source.references.map((photo, index) =>
-            <figure key={photo.id} className="media-item">
-              <Photo photo={photo} decorative />
-              <label className="field">Reference photo {index + 1} caption
-                <input maxLength={500} value={photo.alt} onChange={event => update(current => ({
-                  source: { ...current.source, references: current.source.references?.map(item =>
-                    item.id === photo.id ? { ...item, alt: event.target.value } : item) },
-                }))} />
-              </label>
-              <button type="button" className="text-button" onClick={() => update(current => ({
-                source: { ...current.source, references: current.source.references?.filter(item => item.id !== photo.id) },
-              }))}>Remove reference {index + 1}</button>
-            </figure>)}</div>}
-          {(draft.source.references?.length ?? 0) < 8 && <button type="button" className="text-button" disabled={!!busy}
-            onClick={() => choose("reference")}>Attach a private reference photo</button>}
-          <label className="field">Source credit<input maxLength={500} value={draft.source.credit} onChange={e => update({ source: { ...draft.source, credit: e.target.value } })} /></label>
-          <label className="field">Review notes<textarea rows={3} maxLength={1500} value={draft.source.note} onChange={e => update({ source: { ...draft.source, note: e.target.value } })} /></label>
-        </section>
-      </aside>
+      {guided ? step === lastStep && <details className="guide-attachments">
+        <summary>Photos and original recipe</summary>
+        {mediaFields}
+      </details> : mediaFields}
       {conflict && merge && <section className="conflict" aria-label="Saved version changed">
         <h2>A newer draft is saved</h2>
         <p>{merge.conflicts.length ? "Choose what to keep for the fields changed in both drafts." : "Your changes and the saved changes can be kept together."}</p>
@@ -252,9 +382,21 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
       </section>}
       <div className="editor-footer">
         <Notice error>{error}</Notice><Notice>{busy === "photo" ? "Uploading photo…" : message}</Notice>
+        {guided && recipe && recipe.draft.ingredients.length > 0 && recipe.draft.method.length > 0 &&
+          <a href={"#cook/" + id} className="back">Cook from this draft</a>}
         <div className="footer-actions">
-          <button type="submit" className="button" value="save" disabled={!!busy || !!conflict}>{busy === "save" ? "Saving…" : "Save draft"}</button>
-          <button type="submit" className="text-button" value="preview" disabled={!!busy || !!conflict}>Save & preview <span aria-hidden="true">→</span></button>
+          {guided ? <>
+            {step > 0 && <button type="button" className="text-button" disabled={!!busy || !!conflict}
+              onClick={() => moveTo(step - 1)}>Back</button>}
+            <button type="submit" className="button" value={step === lastStep ? "preview" : "next"} disabled={!!busy || !!conflict}>
+              {busy === "save" ? "Saving…" : step === lastStep ? "Save & preview" : "Continue"} <span aria-hidden="true">→</span>
+            </button>
+            {draft.title.trim() && <button type="submit" className="text-button guide-save" value="save"
+              disabled={!!busy || !!conflict}>Save draft</button>}
+          </> : <>
+            <button type="submit" className="button" value="save" disabled={!!busy || !!conflict}>{busy === "save" ? "Saving…" : "Save draft"}</button>
+            <button type="submit" className="text-button" value="preview" disabled={!!busy || !!conflict}>Save & preview <span aria-hidden="true">→</span></button>
+          </>}
           {busy === "photo" && <button type="button" className="text-button" onClick={() => {
             activeUpload.current?.abort(); activeUpload.current = null;
             setBusy(null); setMessage("Upload cancelled. Your edits are still here.");
@@ -263,6 +405,6 @@ export default function Editor({ recipe, id, onSaved, onDirty, onExpired, go, jo
       </div>
     </fieldset>
     </form>
-    {journal}
+    {!guided && journal}
   </main>;
 }

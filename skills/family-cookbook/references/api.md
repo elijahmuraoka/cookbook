@@ -5,7 +5,7 @@ Run the bundled client with Bun and secrets supplied by the runtime. A protected
 | Request | Client command | Input or result |
 | --- | --- | --- |
 | Read my book | `book` | Recipes with drafts and approved versions, private editor and cooking links, cooks, explicit taste profile, observations with a supporting cook ID |
-| Save a draft from a conversation or card | `capture recipe.json [original-card]` | Stable UUID `requestId`, title, optional summary, duration, yield, ingredients, method, credit, and reviewNote |
+| Save a draft from a conversation or card | `capture recipe.json [original-card]` | Stable UUID `requestId`, title, optional summary, duration, yield, ingredients, method, chefNotes, credit, and reviewNote |
 | Upload a finished or process photo | `photo file` | Media object. Preserve its `id` and private `original`, and add a useful `alt` caption. |
 | Update a draft | `recipe UUID update.json` | `{ expectedRevision, content }`. Copy the current draft and change only the intended fields. |
 | Record or update a cook | `cook UUID cook.json` | `{ expectedRevision, content: { recipeId, cookedOn, changes, notes, rating, photos } }`. Use revision 0 for a new cook and ISO date or null. Rating is 1–5 or null. |

@@ -44,6 +44,20 @@ describe("owner revisions", () => {
     expect(book.recipes).toHaveLength(1);
   });
 
+  test("keeps chef notes across older edits and freezes them in the approved edition", () => {
+    const book = emptyBook();
+    const original = sample();
+    const withNotes = { ...original, chefNotes: "Reserve a little pasta water." };
+    expect(saveDraft(book, id, 0, withNotes).revision).toBe(1);
+    const approved = approve(book, id, 1);
+    expect(approved.content.chefNotes).toBe(withNotes.chefNotes);
+    expect(approved.content).not.toHaveProperty("source");
+    const olderPayload = { ...original, title: "Weeknight ragù" };
+    expect(saveDraft(book, id, 1, olderPayload).draft.chefNotes).toBe(withNotes.chefNotes);
+    expect(saveDraft(book, id, 2, { ...olderPayload, chefNotes: "" }).draft.chefNotes).toBeUndefined();
+    expect(book.recipes[0].published?.content.chefNotes).toBe(withNotes.chefNotes);
+  });
+
   test("preserves the approved revision when reopening a preview without editing", () => {
     const book = emptyBook();
     saveDraft(book, id, 0, sample());

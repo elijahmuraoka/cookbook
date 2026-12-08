@@ -10,8 +10,8 @@ import ShareControls from "./share-controls";
 import { ApiError, Notice, PhotoSession, RecipeGrid, RecipeReader, request, useSystemDark, type BookView, type OwnerRecipe } from "./ui";
 
 const themes: { value: Theme; label: string }[] = [
-  { value: "terracotta", label: "Oxblood" },
-  { value: "olive", label: "Olive" },
+  { value: "terracotta", label: "Tomato" },
+  { value: "olive", label: "Garden green" },
   { value: "blueberry", label: "Ink blue" },
 ];
 
@@ -46,7 +46,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
 }) {
   const [name, setName] = useState(book.settings.name);
   const [theme, setTheme] = useState<Theme | "custom">(book.settings.accentColor ? "custom" : book.settings.theme);
-  const [accent, setAccent] = useState(book.settings.accentColor ?? "#753b43");
+  const [accent, setAccent] = useState(book.settings.accentColor ?? "#a33728");
   const [accentText, setAccentText] = useState(accent);
   const [secondary, setSecondary] = useState(book.settings.secondaryColor ?? "");
   const secondaryField = useRef<HTMLInputElement>(null);
@@ -122,7 +122,17 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
   }
   return <main tabIndex={-1} className="shell workspace settings">
     {book.started && <a className="back" href="#library">← My recipes</a>}
-    <div className="page-lead"><h1>{book.started ? "Cookbook settings" : "Set up your cookbook"}</h1></div>
+    <div className="page-lead"><h1>{book.started ? "Settings" : "Set up your cookbook"}</h1></div>
+    {book.started && <nav className="settings-jump" aria-label="Settings sections">
+      {[["appearance-title", "Appearance"], ["taste-title", "Cooking preferences"], ["cooking-pair-title", "Agent access"]].map(([id, label]) =>
+        <button type="button" key={id} className="text-button" onClick={() => {
+          const heading = document.getElementById(id);
+          heading?.focus({ preventScroll: true });
+          heading?.scrollIntoView({ block: "start" });
+        }}>{label}</button>)}
+    </nav>}
+    <section className="settings-appearance" aria-labelledby="appearance-title">
+    <h2 id="appearance-title" tabIndex={-1}>Appearance</h2>
     <div className="settings-layout">
       <form onSubmit={save} className="appearance">
         <label className="field">Cookbook name<input value={name} required disabled={busy} maxLength={64} onChange={e => setName(e.target.value)} /></label>
@@ -136,7 +146,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
           </div>
         </fieldset>
         <fieldset disabled={busy}><legend>Color theme</legend>
-          {themes.map(option => <label key={option.value} className="theme-row">
+          <div className="palette-options">{themes.map(option => <label key={option.value} className="theme-row">
             <input type="radio" name="theme" checked={theme === option.value} value={option.value} onChange={() => { setTheme(option.value); setAppearanceError(""); setMessage(""); }} />
             <span>{option.label}</span><span className="swatches" data-theme={option.value} data-mode={dark ? "dark" : "light"} aria-hidden="true"><span /><span /><span /></span>
           </label>)}
@@ -144,7 +154,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
             <input type="radio" name="theme" value="custom" checked={custom}
               onChange={() => { setTheme("custom"); setAppearanceError(""); setMessage(""); }} />
             <span>Custom</span>
-          </label>
+          </label></div>
           {custom && <div className="accent-controls">
             <label className="field accent-picker">
               <span>Accent color</span>
@@ -178,10 +188,15 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
         <Notice error>{appearanceError}</Notice>
       </form>
       <div className="theme-preview" data-theme={baseTheme} data-mode={dark ? "dark" : "light"} style={palette as CSSProperties | undefined}>
-        <p className="quiet">Theme preview</p>
-        <strong>{name.trim() || "Your cookbook"}</strong>
+        <p className="quiet">Live preview</p>
+        <div className="preview-paper">
+          <strong>{name.trim() || "Your cookbook"}</strong>
+          <span className="preview-sample" aria-hidden="true">Ingredients</span>
+        </div>
       </div>
     </div>
+    </section>
+    {book.started && <CookingSettings book={book} update={update} onExpired={onExpired} />}
     {book.started && <section className="agent-settings" aria-labelledby="agent-heading">
       <h2 id="agent-heading">Draft-only capture</h2>
       <p className="lede">Use a draft token for an agent that only needs to send recipes and original cards.</p>
@@ -203,7 +218,6 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
       <Notice>{copyStatus}</Notice>
     </section>}
     <Notice error>{error}</Notice>
-    {book.started && <CookingSettings book={book} update={update} onExpired={onExpired} />}
     {book.started && <div className="settings-signout"><button className="text-button" onClick={onSignOut}>Sign out</button></div>}
   </main>;
 }
@@ -434,7 +448,8 @@ export default function Cookbook() {
           <a className="wordmark" href="#library">{book.settings.name}</a>
           {book.started && <nav aria-label="Cookbook navigation">
             <a href="#library" aria-current={!readerActive && !settingsActive ? "page" : undefined}>My recipes</a>
-            <a href="#reader" aria-current={readerActive ? "page" : undefined}>Reader view</a>
+            <a href="#reader" aria-current={readerActive && view !== "book" ? "page" : undefined}>Reader view</a>
+            <a href="#book" aria-current={view === "book" ? "page" : undefined}>Book</a>
             <a href="#settings" aria-current={settingsActive ? "page" : undefined}>Settings</a>
           </nav>}
           {!book.started && <button type="button" className="text-button signout" onClick={signOut}>Sign out</button>}
@@ -450,7 +465,7 @@ export default function Cookbook() {
             <a className="back" href={view === "book" ? "#book" : readerActive ? "#reader" : "#library"}>
               ← {view === "book" ? "Book contents" : readerActive ? "Reader view" : "My recipes"}
             </a></main>
-          : view === "new" || (view === "edit" && selected) ? <Editor key={id} recipe={selected} id={id} onSaved={setSaved} journal={journal}
+          : view === "new" || (view === "edit" && selected) ? <Editor key={view + ":" + id} recipe={selected} id={id} onSaved={setSaved} journal={journal}
               onDirty={value => { recipeDirty.current = value; }} onExpired={expiredSession} go={go} />
           : view === "preview" && selected ? <Preview key={selected.id + ":" + selected.revision} recipe={selected} onRefresh={setSaved}
               onApproved={published => setSaved({ ...selected, published })} onExpired={expiredSession} go={go} />
