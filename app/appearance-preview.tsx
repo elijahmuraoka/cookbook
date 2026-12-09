@@ -12,6 +12,12 @@ type Props = {
   palette?: CSSProperties;
 };
 
+// Local display copy for a new book. It never becomes a saved recipe.
+const sample = {
+  title: "Buttered toast", summary: "", duration: "5 minutes", yield: "Serves 1",
+  ingredients: ["1 slice of bread", "1 tsp butter"], method: ["Toast the bread, then butter it while warm."],
+};
+
 function preferredRecipe(recipes: OwnerRecipe[]) {
   return recipes.find(recipe => {
     const content = recipe.published?.content ?? recipe.draft;
@@ -31,12 +37,13 @@ function originalOf(recipe: OwnerRecipe) {
 export default function AppearancePreview({ recipes, name, theme, dark, palette }: Props) {
   const [selection, setSelection] = useState("");
   const recipe = recipes.find(item => item.id === selection) ?? preferredRecipe(recipes);
-  const content = recipe?.published?.content ?? recipe?.draft;
-  const description = content && splitDescription(content.summary)[0];
-  const dishPhoto = content && coverOf(content);
+  const edition = recipe?.published?.content ?? recipe?.draft;
+  const content = edition ?? sample;
+  const description = splitDescription(content.summary)[0];
+  const dishPhoto = edition && coverOf(edition);
   const original = !dishPhoto && recipe && originalOf(recipe);
   const photo = dishPhoto || original;
-  const step = content && recipeSteps(content.method)[0];
+  const step = recipeSteps(content.method)[0];
   const sheet = useRef<HTMLElement>(null);
 
   // A short page can stay beside the controls. Leave a tall page in normal flow,
@@ -69,9 +76,9 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
         <select aria-label="Recipe to preview" value={recipe?.id} onChange={event => setSelection(event.target.value)}>
           {recipes.map(item => <option key={item.id} value={item.id}>{item.published?.content.title ?? item.draft.title}</option>)}
         </select>
-      </label> : <span className="proof-label">Book preview</span>}
+      </label> : <span className="proof-label">{recipe ? "Book preview" : "Sample recipe"}</span>}
     </div>
-    {recipe && content ? <div key={recipe.id}>
+    <div key={recipe?.id ?? "sample"}>
       <div className="proof-spread">
         <div>
           <h3 className="proof-title">{content.title}</h3>
@@ -90,6 +97,6 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
         </figure>}
       </div>
       {step && <p className="proof-method"><span aria-label="Step 1">1</span>{step.instruction}</p>}
-    </div> : <div className="proof-empty"><h3 className="proof-title">Contents</h3><p>Your first recipe will appear here.</p></div>}
+    </div>
   </aside>;
 }

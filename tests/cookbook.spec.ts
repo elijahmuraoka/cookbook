@@ -21,7 +21,12 @@ async function openBook(page: Page) {
   const setup = page.getByRole("button", { name: "Open my cookbook" });
   const library = page.getByRole("link", { name: "Add a recipe" });
   await expect(setup.or(library)).toBeVisible();
-  if (await setup.isVisible()) await setup.click();
+  if (await setup.isVisible()) {
+    const preview = page.getByRole("complementary", { name: "Recipe appearance preview" });
+    await expect(preview.getByText("Sample recipe", { exact: true })).toBeVisible();
+    await expect(preview.getByRole("checkbox", { name: "1 tsp butter" })).toBeVisible();
+    await setup.click();
+  }
   await expect(page.getByRole("link", { name: "Add a recipe" })).toBeVisible();
 }
 
