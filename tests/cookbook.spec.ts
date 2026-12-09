@@ -1006,10 +1006,10 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await page.reload();
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   const preview = page.getByRole("complementary", { name: "Recipe appearance preview" });
-  const picker = preview.getByRole("combobox", { name: "Recipe to preview" });
+  const picker = preview.getByRole("combobox", { name: "Change recipe" });
   await picker.selectOption(cardId);
   await expect(preview.getByRole("heading", { name: card.title, exact: true })).toBeVisible();
-  await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Dice the pears\.$/);
+  await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Step 1\.\s*Dice the pears\.$/);
   const originalLink = preview.getByRole("link", { name: "Open original recipe card in a new tab" });
   const originalPath = "/api/media/" + original.id;
   await expect(originalLink).toHaveAttribute("href", originalPath);
@@ -1019,6 +1019,8 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
 
   const check = preview.getByRole("checkbox", { name: ingredient, exact: true });
   await check.check();
+  const checkedLabel = preview.locator("label").filter({ has: check });
+  await expect(checkedLabel).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await picker.selectOption(otherId);
   await expect(preview.getByRole("heading", { name: other.title, exact: true })).toBeVisible();
   await expect(preview.locator(".proof-method")).toContainText("Halve the pears.");
@@ -1030,7 +1032,7 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await expect(preview.getByText(previewName, { exact: true })).toBeVisible();
   await page.getByRole("radio", { name: "Light", exact: true }).check();
   await page.getByRole("radio", { name: "Tomato", exact: true }).check();
-  const stepNumber = preview.getByLabel("Step 1", { exact: true });
+  const stepNumber = preview.locator(".proof-method > [aria-hidden]");
   await expect(stepNumber).toHaveCSS("color", "rgb(163, 55, 40)");
   await page.getByRole("radio", { name: "Garden green", exact: true }).check();
   await expect(stepNumber).toHaveCSS("color", "rgb(57, 96, 70)");

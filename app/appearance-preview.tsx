@@ -73,7 +73,7 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
       <span>{name.trim() || "Your cookbook"}</span>
       {recipes.length > 1 ? <label className="proof-picker">
         <span aria-hidden="true">Change recipe <span className="picker-arrow">▾</span></span>
-        <select aria-label="Recipe to preview" value={recipe?.id} onChange={event => setSelection(event.target.value)}>
+        <select aria-label="Change recipe" value={recipe?.id} onChange={event => setSelection(event.target.value)}>
           {recipes.map(item => <option key={item.id} value={item.id}>{item.published?.content.title ?? item.draft.title}</option>)}
         </select>
       </label> : <span className="proof-label">{recipe ? "Book preview" : "Sample recipe"}</span>}
@@ -96,7 +96,7 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
           </a> : <Photo photo={photo} eager />}
         </figure>}
       </div>
-      {step && <p className="proof-method"><span aria-label="Step 1">1</span>{step.instruction}</p>}
+      {step && <p className="proof-method"><span aria-hidden="true">1</span><span className="sr-only">Step 1. </span>{step.instruction}</p>}
     </div>
   </aside>;
 }
