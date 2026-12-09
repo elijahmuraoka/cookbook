@@ -1019,7 +1019,7 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
 
   const check = preview.getByRole("checkbox", { name: ingredient, exact: true });
   await check.check();
-  const checkedLabel = preview.locator("label").filter({ has: check });
+  const checkedLabel = preview.locator(".proof-lines label:has(input:checked)");
   await expect(checkedLabel).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await picker.selectOption(otherId);
   await expect(preview.getByRole("heading", { name: other.title, exact: true })).toBeVisible();
