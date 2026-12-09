@@ -980,7 +980,7 @@ test("cook history records the edition opened by the reader or cooking agent", a
   }
 });
 
-test("appearance previews saved recipes, original cards and unsaved settings", async ({ page, request }) => {
+test("appearance previews saved recipes, original cards and unsaved settings", async ({ page, request }, info) => {
   await openBook(page);
   const headers = { Origin: new URL(page.url()).origin };
   const readSettings = async () => (await (await page.request.get("/api/book")).json()).settings;
@@ -993,13 +993,15 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   const ingredient = "1½ cups diced pears";
   const cardId = randomUUID();
   const otherId = randomUUID();
+  const titleOnlyId = randomUUID();
   const card = {
     title: "Pear compote", summary: "", duration: "15 minutes", yield: "Serves 2",
     ingredients: [ingredient], method: ["1. Dice the pears.", "2. Simmer until tender."],
     photos: [], cover: null, source: { credit: "", note: "", photo: original },
   };
   const other = { ...card, title: "Baked pears", method: ["Halve the pears."], source: { ...card.source, photo: null } };
-  for (const [id, content] of [[cardId, card], [otherId, other]] as const) {
+  const titleOnly = { ...other, title: "Pear ideas", duration: "", yield: "", ingredients: [], method: [] };
+  for (const [id, content] of [[cardId, card], [otherId, other], [titleOnlyId, titleOnly]] as const) {
     expect((await page.request.put("/api/recipes/" + id, { headers, data: { expectedRevision: 0, content } })).ok()).toBe(true);
   }
 
@@ -1007,6 +1009,9 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   const preview = page.getByRole("complementary", { name: "Recipe appearance preview" });
   const picker = preview.getByRole("combobox", { name: "Change recipe" });
+  await picker.selectOption(titleOnlyId);
+  await expect(preview.getByText("Ingredients and steps haven’t been added yet.")).toBeVisible();
+  await expect(preview.getByRole("checkbox")).toHaveCount(0);
   await picker.selectOption(cardId);
   await expect(preview.getByRole("heading", { name: card.title, exact: true })).toBeVisible();
   await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Step 1\.\s*Dice the pears\.$/);
@@ -1036,6 +1041,41 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await expect(stepNumber).toHaveCSS("color", "rgb(163, 55, 40)");
   await page.getByRole("radio", { name: "Garden green", exact: true }).check();
   await expect(stepNumber).toHaveCSS("color", "rgb(57, 96, 70)");
+  await page.getByRole("radio", { name: "Custom", exact: true }).check();
+  const swatch = page.locator(".custom-swatch");
+  const swatchColor = () => swatch.evaluate(el => getComputedStyle(el).backgroundImage);
+  await page.getByLabel("Hex color", { exact: true }).fill("#8f4837");
+  const previousSwatch = await swatchColor();
+  const secondary = page.getByLabel("Second hex color", { exact: true });
+  await secondary.fill("#55669a");
+  await expect.poll(swatchColor).not.toBe(previousSwatch);
+  await expect(swatch).toHaveCSS("background-image", /rgb\(143, 72, 55\)/);
+
+  if (info.project.name === "phone") {
+    // Start beneath the pinned page, then return to the cookbook name by keyboard.
+    await secondary.focus();
+    await secondary.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const cookbookName = page.getByLabel("Cookbook name");
+    await expect(preview).toHaveAttribute("data-pin", "");
+    for (let stop = 0; stop < 10 && !(await cookbookName.evaluate(el => el === document.activeElement)); stop++) {
+      await page.keyboard.press("Shift+Tab");
+      await expect.poll(() => preview.evaluate(sheet => {
+        const focus = document.activeElement;
+        if (!(focus instanceof HTMLElement) || !focus.closest("form.appearance")) return false;
+        const field = (focus.closest("label") ?? focus).getBoundingClientRect();
+        const sample = sheet.getBoundingClientRect();
+        return field.top >= 0 && field.bottom <= window.innerHeight &&
+          (sample.bottom <= field.top || sample.top >= field.bottom);
+      })).toBe(true);
+    }
+    await expect(cookbookName).toBeFocused();
+    const save = page.getByRole("button", { name: "Save appearance", exact: true });
+    await save.focus();
+    await page.keyboard.press("Tab");
+    await expect(picker).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(check).toBeFocused();
+  }
   expect(await readSettings()).toEqual(savedSettings);
 
   await picker.selectOption(cardId);
