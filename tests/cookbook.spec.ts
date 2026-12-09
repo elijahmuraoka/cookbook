@@ -974,3 +974,65 @@ test("cook history records the edition opened by the reader or cooking agent", a
     await page.request.delete("/api/agent/cooking-pair", { headers });
   }
 });
+
+test("appearance previews saved recipes, original cards and unsaved settings", async ({ page, request }) => {
+  await openBook(page);
+  const headers = { Origin: new URL(page.url()).origin };
+  const readSettings = async () => (await (await page.request.get("/api/book")).json()).settings;
+  const savedSettings = await readSettings();
+  const upload = await page.request.post("/api/media", { headers, multipart: {
+    kind: "source", image: { name: "test-card.jpg", mimeType: "image/jpeg", buffer: image },
+  } });
+  expect(upload.status()).toBe(201);
+  const original = { ...await upload.json(), alt: "Synthetic handwritten card" };
+  const ingredient = "1½ cups diced pears";
+  const cardId = randomUUID();
+  const otherId = randomUUID();
+  const card = {
+    title: "Pear compote", summary: "", duration: "15 minutes", yield: "Serves 2",
+    ingredients: [ingredient], method: ["1. Dice the pears.", "2. Simmer until tender."],
+    photos: [], cover: null, source: { credit: "", note: "", photo: original },
+  };
+  const other = { ...card, title: "Baked pears", method: ["Halve the pears."], source: { ...card.source, photo: null } };
+  for (const [id, content] of [[cardId, card], [otherId, other]] as const) {
+    expect((await page.request.put("/api/recipes/" + id, { headers, data: { expectedRevision: 0, content } })).ok()).toBe(true);
+  }
+
+  await page.reload();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  const preview = page.getByRole("complementary", { name: "Recipe appearance preview" });
+  const picker = preview.getByRole("combobox", { name: "Recipe to preview" });
+  await picker.selectOption(cardId);
+  await expect(preview.getByRole("heading", { name: card.title, exact: true })).toBeVisible();
+  await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Dice the pears\.$/);
+  const originalLink = preview.getByRole("link", { name: "Open original recipe card in a new tab" });
+  const originalPath = "/api/media/" + original.id;
+  await expect(originalLink).toHaveAttribute("href", originalPath);
+  await expect(originalLink.getByRole("img", { name: original.alt })).toBeVisible();
+  expect(await (await page.request.get(originalPath)).body()).toEqual(image);
+  expect((await request.get(originalPath)).status()).toBe(401);
+
+  const check = preview.getByRole("checkbox", { name: ingredient, exact: true });
+  await check.check();
+  await picker.selectOption(otherId);
+  await expect(preview.getByRole("heading", { name: other.title, exact: true })).toBeVisible();
+  await expect(preview.locator(".proof-method")).toContainText("Halve the pears.");
+  await expect(check).not.toBeChecked();
+  await expect(originalLink).toHaveCount(0);
+
+  const previewName = "Preview " + randomUUID();
+  await page.getByLabel("Cookbook name").fill(previewName);
+  await expect(preview.getByText(previewName, { exact: true })).toBeVisible();
+  await page.getByRole("radio", { name: "Light", exact: true }).check();
+  await page.getByRole("radio", { name: "Tomato", exact: true }).check();
+  const stepNumber = preview.getByLabel("Step 1", { exact: true });
+  await expect(stepNumber).toHaveCSS("color", "rgb(163, 55, 40)");
+  await page.getByRole("radio", { name: "Garden green", exact: true }).check();
+  await expect(stepNumber).toHaveCSS("color", "rgb(57, 96, 70)");
+  expect(await readSettings()).toEqual(savedSettings);
+
+  await picker.selectOption(cardId);
+  await check.check();
+  await page.goto("/#cook/" + cardId);
+  await expect(page.getByRole("checkbox", { name: ingredient, exact: true })).not.toBeChecked();
+});

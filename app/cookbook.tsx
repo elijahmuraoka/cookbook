@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { idSchema, missingForApproval, readerContent, type Display, type Published, type Theme } from "../lib/model";
 import { accentPalette, normalizeAccent } from "../lib/palette";
 import BookBrowser from "./book";
+import AppearancePreview from "./appearance-preview";
+import "./appearance-preview.css";
 import Editor from "./editor";
 import { CookingSettings, RecipeJournal } from "./journal";
 import ShareControls from "./share-controls";
@@ -121,10 +123,9 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     finally { setBusy(false); }
   }
   return <main tabIndex={-1} className="shell workspace settings">
-    {book.started && <a className="back" href="#library">← My recipes</a>}
     <div className="page-lead"><h1>{book.started ? "Settings" : "Set up your cookbook"}</h1></div>
     {book.started && <nav className="settings-jump" aria-label="Settings sections">
-      {[["appearance-title", "Appearance"], ["taste-title", "Cooking preferences"], ["cooking-pair-title", "Cooking agent"]].map(([id, label]) =>
+      {[["appearance-title", "Appearance"], ["taste-title", "Preferences"], ["cooking-pair-title", "Cooking agent"]].map(([id, label]) =>
         <button type="button" key={id} className="text-button" onClick={() => {
           const heading = document.getElementById(id);
           heading?.focus({ preventScroll: true });
@@ -135,7 +136,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     <h2 id="appearance-title" tabIndex={-1}>Appearance</h2>
     <div className="settings-layout">
       <form onSubmit={save} className="appearance">
-        <label className="field">Cookbook name<input value={name} required disabled={busy} maxLength={64} onChange={e => setName(e.target.value)} /></label>
+        <label className="field">Cookbook name<input value={name} required disabled={busy} maxLength={64} onChange={e => { setName(e.target.value); setMessage(""); }} /></label>
         <fieldset disabled={busy}><legend>Display</legend>
           <div className="display-options">
             {(["system", "light", "dark"] as const).map(option => <label key={option}>
@@ -148,7 +149,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
         <fieldset disabled={busy}><legend>Color theme</legend>
           <div className="palette-options">{themes.map(option => <label key={option.value} className="theme-row">
             <input type="radio" name="theme" checked={theme === option.value} value={option.value} onChange={() => { setTheme(option.value); setAppearanceError(""); setMessage(""); }} />
-            <span>{option.label}</span><span className="swatches" data-theme={option.value} data-mode={dark ? "dark" : "light"} aria-hidden="true"><span /><span /><span /></span>
+            <span>{option.label}</span><span className="theme-swatch" data-theme={option.value} data-mode={dark ? "dark" : "light"} aria-hidden="true" />
           </label>)}
           <label className="theme-row">
             <input type="radio" name="theme" value="custom" checked={custom}
@@ -187,13 +188,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
         <Notice>{message}</Notice>
         <Notice error>{appearanceError}</Notice>
       </form>
-      <div className="theme-preview" data-theme={baseTheme} data-mode={dark ? "dark" : "light"} style={palette as CSSProperties | undefined}>
-        <p className="quiet">Live preview</p>
-        <div className="preview-paper">
-          <strong>{name.trim() || "Your cookbook"}</strong>
-          <span className="preview-sample" aria-hidden="true">Ingredients</span>
-        </div>
-      </div>
+      <AppearancePreview recipes={book.recipes} name={name} theme={baseTheme} dark={dark} palette={palette as CSSProperties | undefined} />
     </div>
     </section>
     {book.started && <CookingSettings book={book} update={update} onExpired={onExpired} />}

@@ -263,7 +263,7 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
   </main>;
 }
 
-function splitDescription(summary: string) {
+export function splitDescription(summary: string) {
   const sentences = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(summary)];
   const firstEnd = sentences[1]?.index ?? summary.length;
   const secondEnd = sentences[2]?.index ?? summary.length;
@@ -277,7 +277,7 @@ function splitDescription(summary: string) {
   return [excerpt + "…", summary];
 }
 
-function recipeSteps(lines: string[]) {
+export function recipeSteps(lines: string[]) {
   const steps: { instruction: string; details: string[] }[] = [];
   const numberPrefix = /^(\d+)[.)]\s+/;
   const bulletPrefix = /^[-*•]\s+(.+)/s;
