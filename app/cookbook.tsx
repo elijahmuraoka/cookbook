@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent } from "react";
 import { idSchema, missingForApproval, readerContent, type Display, type Published, type Theme } from "../lib/model";
 import { accentPalette, normalizeAccent } from "../lib/palette";
 import BookBrowser from "./book";
@@ -76,6 +76,21 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     setAppearanceError(""); setMessage("");
   }
 
+  // Browser tab navigation can focus controls hidden beneath the pinned phone preview.
+  function revealAppearanceControl(event: FocusEvent<HTMLFormElement>) {
+    const control = event.target;
+    const preview = event.currentTarget.nextElementSibling;
+    if (!preview?.hasAttribute("data-pin") || !window.matchMedia("(max-width: 760px)").matches) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== control) return;
+      const sheet = preview.getBoundingClientRect();
+      const field = control.getBoundingClientRect();
+      if (sheet.top < field.bottom && sheet.bottom > field.top) {
+        window.scrollBy({ top: field.top - sheet.bottom - 10, behavior: "instant" });
+      }
+    });
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -135,7 +150,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     <section className="settings-appearance" aria-labelledby="appearance-title">
     <h2 id="appearance-title" tabIndex={-1}>Appearance</h2>
     <div className="settings-layout">
-      <form onSubmit={save} className="appearance">
+      <form onSubmit={save} onFocus={revealAppearanceControl} className="appearance">
         <label className="field">Cookbook name<input value={name} required disabled={busy} maxLength={64} onChange={e => { setName(e.target.value); setMessage(""); }} /></label>
         <fieldset disabled={busy}><legend>Display</legend>
           <div className="display-options">
