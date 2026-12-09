@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type RefObject } from "react";
 import type { Theme } from "../lib/model";
 import { coverOf, Photo, recipeSteps, splitDescription, type OwnerRecipe } from "./ui";
 
 type Props = {
+  sheet: RefObject<HTMLElement | null>;
   recipes: OwnerRecipe[];
   name: string;
   theme: Theme;
@@ -14,7 +15,7 @@ type Props = {
 
 // Local display copy for a new book. It never becomes a saved recipe.
 const sample = {
-  title: "Buttered toast", summary: "", duration: "5 minutes", yield: "Serves 1",
+  title: "Buttered toast", summary: "A good use for the last slice of a loaf.", duration: "5 minutes", yield: "Serves 1",
   ingredients: ["1 slice of bread", "1 tsp butter"], method: ["Toast the bread, then butter it while warm."],
 };
 
@@ -34,7 +35,7 @@ function originalOf(recipe: OwnerRecipe) {
   return recipe.draft.source.photo;
 }
 
-export default function AppearancePreview({ recipes, name, theme, dark, palette }: Props) {
+export default function AppearancePreview({ sheet, recipes, name, theme, dark, palette }: Props) {
   const [selection, setSelection] = useState("");
   const recipe = recipes.find(item => item.id === selection) ?? preferredRecipe(recipes);
   const edition = recipe?.published?.content ?? recipe?.draft;
@@ -44,7 +45,6 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
   const original = !dishPhoto && recipe && originalOf(recipe);
   const photo = dishPhoto || original;
   const step = recipeSteps(content.method)[0];
-  const sheet = useRef<HTMLElement>(null);
 
   // A short page can stay beside the controls. Leave a tall page in normal flow,
   // including when magnification or an on-screen keyboard reduces the viewport.
@@ -65,7 +65,7 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
       viewport?.removeEventListener("resize", measure);
       window.removeEventListener("resize", measure);
     };
-  }, []);
+  }, [sheet]);
 
   return <aside ref={sheet} aria-label="Recipe appearance preview" className="theme-preview"
     data-theme={theme} data-mode={dark ? "dark" : "light"} style={palette}>
@@ -84,6 +84,7 @@ export default function AppearancePreview({ recipes, name, theme, dark, palette 
           <h3 className="proof-title">{content.title}</h3>
           {description && <p className="proof-description">{description}</p>}
           {(content.duration || content.yield) && <p className="proof-facts">{[content.duration, content.yield].filter(Boolean).join(" · ")}</p>}
+          {!content.ingredients.length && !content.method.length && <p className="proof-facts">Ingredients and steps haven’t been added yet.</p>}
           {content.ingredients.length > 0 && <>
             <h4 className="proof-subtitle">Ingredients</h4>
             <ul className="proof-lines">{content.ingredients.slice(0, 2).map((line, index) =>

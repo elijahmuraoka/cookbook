@@ -53,12 +53,14 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
   const [secondary, setSecondary] = useState(book.settings.secondaryColor ?? "");
   const secondaryField = useRef<HTMLInputElement>(null);
   const accentField = useRef<HTMLInputElement>(null);
+  const previewSheet = useRef<HTMLElement>(null);
   const [display, setDisplay] = useState<Display>(book.settings.display ?? "system");
   const dark = display === "dark" || (display === "system" && systemDark);
   const custom = theme === "custom";
   const baseTheme = custom ? book.settings.theme : theme;
   const secondaryColor = normalizeAccent(secondary);
-  const palette = custom ? accentPalette(accent, dark, secondaryColor) : undefined;
+  const customPalette = accentPalette(accent, dark, secondaryColor);
+  const palette = custom ? customPalette : undefined;
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [appearanceError, setAppearanceError] = useState("");
@@ -79,13 +81,14 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
   // Browser tab navigation can focus controls hidden beneath the pinned phone preview.
   function revealAppearanceControl(event: FocusEvent<HTMLFormElement>) {
     const control = event.target;
-    const preview = event.currentTarget.nextElementSibling;
-    if (!preview?.hasAttribute("data-pin") || !window.matchMedia("(max-width: 760px)").matches) return;
+    const preview = previewSheet.current;
+    if (!preview?.hasAttribute("data-pin")) return;
     requestAnimationFrame(() => {
       if (document.activeElement !== control) return;
       const sheet = preview.getBoundingClientRect();
-      const field = control.getBoundingClientRect();
-      if (sheet.top < field.bottom && sheet.bottom > field.top) {
+      const field = (control.closest("label") ?? control).getBoundingClientRect();
+      const overlaps = sheet.left < field.right && sheet.right > field.left && sheet.top < field.bottom && sheet.bottom > field.top;
+      if (overlaps) {
         window.scrollBy({ top: field.top - sheet.bottom - 10, behavior: "instant" });
       }
     });
@@ -140,7 +143,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
   return <main tabIndex={-1} className="shell workspace settings">
     <div className="page-lead"><h1>{book.started ? "Settings" : "Set up your cookbook"}</h1></div>
     {book.started && <nav className="settings-jump" aria-label="Settings sections">
-      {[["appearance-title", "Appearance"], ["taste-title", "Preferences"], ["cooking-pair-title", "Cooking agent"]].map(([id, label]) =>
+      {[["appearance-title", "Appearance"], ["taste-title", "Cooking preferences"], ["cooking-pair-title", "Cooking agent"]].map(([id, label]) =>
         <button type="button" key={id} className="text-button" onClick={() => {
           const heading = document.getElementById(id);
           heading?.focus({ preventScroll: true });
@@ -169,7 +172,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
           <label className="theme-row">
             <input type="radio" name="theme" value="custom" checked={custom}
               onChange={() => { setTheme("custom"); setAppearanceError(""); setMessage(""); }} />
-            <span>Custom</span>
+            <span>Custom</span><span className="theme-swatch custom-swatch" aria-hidden="true" style={customPalette as CSSProperties} />
           </label></div>
           {custom && <div className="accent-controls">
             <label className="field accent-picker">
@@ -203,7 +206,7 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
         <Notice>{message}</Notice>
         <Notice error>{appearanceError}</Notice>
       </form>
-      <AppearancePreview recipes={book.recipes} name={name} theme={baseTheme} dark={dark} palette={palette as CSSProperties | undefined} />
+      <AppearancePreview sheet={previewSheet} recipes={book.recipes} name={name} theme={baseTheme} dark={dark} palette={palette as CSSProperties | undefined} />
     </div>
     </section>
     {book.started && <CookingSettings book={book} update={update} onExpired={onExpired} />}

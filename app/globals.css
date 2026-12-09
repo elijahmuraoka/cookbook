@@ -197,6 +197,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 .theme-row:has(:checked) { font-weight: 650; border-color: var(--ink); }
 .theme-row input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--ink); }
 .theme-swatch { margin-left: auto; width: .85rem; height: .85rem; flex: none; border-radius: 50%; background: var(--accent); }
+.custom-swatch { background: linear-gradient(90deg, var(--accent) 50%, var(--panel) 50%); border: 1px solid var(--border); }
 .accent-controls { display: grid; grid-template-columns: 6rem minmax(0, 9rem); gap: .3rem 1rem; padding-top: .9rem; }
 .accent-controls .field { margin: 0; }
 .accent-controls .quiet { grid-column: 1 / -1; }
@@ -276,7 +277,8 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
   .preview-banner .button { margin-top: .15rem; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .theme-preview { grid-row: 1; }
-  .settings-jump { gap: 0 1rem; }
+  .settings-jump { gap: 0 .9rem; }
+  .settings-jump .text-button { font-size: .85rem; }
   .site-footer { margin-top: 2.6rem; }
 }
 @media (max-width: 360px) {
