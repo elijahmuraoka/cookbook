@@ -1,6 +1,6 @@
 ---
 name: family-cookbook
-description: Use for cooking questions, dinner ideas, recipe adaptations, pantry substitutions, handwritten recipe cards, food photos, or when the user asks to find, save, revise, or revisit a recipe or cook.
+description: Use saved recipes and cook feedback for meal ideas, pantry substitutions, recipe adaptations and cooking questions. Find, save or revise recipes, handwritten cards, food photos and cook logs.
 prerequisites:
   tools:
     - bun

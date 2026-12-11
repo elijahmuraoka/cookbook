@@ -39,6 +39,8 @@ Loopback works on the host computer. For a phone on your tailnet, run `tailscale
 3. If Toolkit shows a Hermes managed-root plan, add its printed directory under `skills.external_dirs` in that profile's `config.yaml`. Keep the existing entries. Rerun the install command without `--dry-run` and confirm the selected skill.
 4. In a fresh conversation, ask what to make with an ingredient from the draft you saved. Open the recipe link and check which saved dish or cook informed the suggestion. If your draft only has a title, the link opens its editor. Ask the agent to save a private sample recipe. Open **My recipes** in the browser and verify it appears once. Keep the owner key out of the agent's environment. The cooking token can read your cookbook and write drafts, photos, and cook records. Approving or sharing recipes, revoking access, and editing declared preferences use the owner session.
 
+If your agent keeps giving generic meal advice, inspect its actions for a cookbook lookup. You can add “Use Family Cookbook for personal meal suggestions and questions about my past cooks” to its instructions. Hermes also supports binding a skill to a dedicated Telegram forum topic.
+
 For a transport check before connecting the skill, run the included command with sample data. Use a shell that receives only the agent credentials from your secret store. The `--no-env-file` flag keeps Bun from loading the checkout's owner key into the agent process. The script prints the draft URL.
 
 ```sh
