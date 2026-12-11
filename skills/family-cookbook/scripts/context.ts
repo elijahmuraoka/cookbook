@@ -1,0 +1,149 @@
+// This skill is also installed on its own, without the web application's dependencies.
+type Content = {
+  title: string; summary: string; duration: string; ingredients: string[]; method: string[]; chefNotes?: string; source?: { credit?: string };
+};
+type Recipe = {
+  id: string; revision: number; editedAt: string; draft: Content; published?: { revision: number; content: Content };
+};
+type Cook = {
+  id: string; recipeId: string; recipeRevision: number; cookedOn: string | null;
+  editedAt: string; changes: string; notes: string; rating: number | null;
+};
+type Observation = { id: string; cookId: string; text: string };
+type Taste = Record<"likes" | "avoids" | "equipment" | "notes", string>;
+type Book = { recipes: Recipe[]; cooks: Cook[]; observations: Observation[]; taste: Taste };
+
+export function privateUrl(origin: URL, view: "edit" | "read" | "cook", id: string) {
+  return new URL("/#" + view + "/" + encodeURIComponent(id), origin).href;
+}
+
+export function recipeLinks(origin: URL, recipe: {
+  id: string; published?: unknown; draft?: { ingredients?: unknown[]; method?: unknown[] };
+}) {
+  const completeDraft = recipe.draft?.ingredients?.length && recipe.draft.method?.length;
+  const view = recipe.published ? "read" : completeDraft ? "cook" : undefined;
+  return {
+    recipeUrl: privateUrl(origin, "edit", recipe.id),
+    cookUrl: view ? privateUrl(origin, view, recipe.id) : undefined,
+  };
+}
+
+function wordKey(word: string) {
+  const lower = word.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  if (lower.length > 4 && lower.endsWith("ies")) return lower.slice(0, -3) + "y";
+  if (lower.endsWith("oes")) return lower.slice(0, -2);
+  if (lower.length > 3 && lower.endsWith("s") && !/(ss|is|us)$/.test(lower)) return lower.slice(0, -1);
+  return lower;
+}
+
+function words(text: string) {
+  return (text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).map(wordKey);
+}
+
+function hits(text: string, terms: string[]) {
+  if (!terms.length) return 0;
+  const tokens = new Set(words(text));
+  return terms.filter(term => tokens.has(term)).length;
+}
+
+function groupBy<T>(values: T[], key: (value: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const value of values) {
+    const id = key(value);
+    const group = groups.get(id);
+    if (group) group.push(value);
+    else groups.set(id, [value]);
+  }
+  return groups;
+}
+
+function excerpt(text: string, length: number, terms: string[]) {
+  if (text.length <= length) return text;
+  let start = 0;
+  for (const match of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+    if (!terms.includes(wordKey(match[0]))) continue;
+    if (match.index + match[0].length >= length) start = Math.max(0, match.index - Math.floor(length / 3));
+    break;
+  }
+  start = Math.min(start, text.length - length + 1);
+  const end = start + length - (start > 0 ? 1 : 0);
+  if (end >= text.length) return (start > 0 ? "…" : "") + text.slice(start);
+  return (start > 0 ? "…" : "") + text.slice(start, end - 1) + "…";
+}
+
+export function cookbookContext(origin: URL, book: Book, args: string[]) {
+  if (!Array.isArray(book.recipes) || !Array.isArray(book.cooks) || !Array.isArray(book.observations)
+    || !["likes", "avoids", "equipment", "notes"].every(key => typeof book.taste?.[key as keyof Taste] === "string")) {
+    throw new Error("Unsupported cookbook response. The agent could not read recipes, tastes and cook history.");
+  }
+
+  const terms = [...new Set(words(args.join(" ")))];
+  const search = args.some(arg => arg.trim());
+  const byCook = groupBy(book.observations, entry => entry.cookId);
+  const byRecipe = groupBy(book.cooks, cook => cook.recipeId);
+
+  const ranked = book.recipes.map(recipe => {
+    const history = (byRecipe.get(recipe.id) ?? []).map(cook => {
+      const observations = (byCook.get(cook.id) ?? []).map(note => ({ note, score: hits(note.text, terms) }))
+        .sort((a, b) => b.score - a.score);
+      const text = [cook.notes, cook.changes, ...observations.map(item => item.note.text)].join(" ");
+      return { cook, observations, text, score: hits(text, terms) };
+    }).sort((a, b) => b.score - a.score || b.cook.editedAt.localeCompare(a.cook.editedAt));
+
+    function score(content: Content) {
+      if (!terms.length) return 0;
+      const ingredients = content.ingredients.join(" ");
+      const all = [content.title, ingredients, content.summary, content.duration, content.chefNotes, content.source?.credit,
+        ...content.method, ...history.map(item => item.text)].join(" ");
+      const exactTitle = terms.length > 0 && words(content.title).join(" ") === terms.join(" ");
+      return (exactTitle ? 1_000_000 : 0) + hits(all, terms) * 100
+        + hits(content.title, terms) * 8 + hits(ingredients, terms) * 4;
+    }
+    const draftScore = score(recipe.draft);
+    const published = recipe.published;
+    const publishedScore = published ? score(published.content) : -1;
+    const approved = published && publishedScore >= draftScore ? published : undefined;
+    const lastActivity = history.reduce((latest, row) => row.cook.editedAt > latest ? row.cook.editedAt : latest, recipe.editedAt);
+    return { recipe, approved, history, lastActivity, score: Math.max(draftScore, publishedScore) };
+  }).filter(row => !search || row.score > 0)
+    .sort((a, b) => b.score - a.score || b.lastActivity.localeCompare(a.lastActivity) || a.recipe.id.localeCompare(b.recipe.id));
+
+  const recipes = ranked.slice(0, 3).map(({ recipe, approved, history }) => {
+    const content = approved?.content ?? recipe.draft;
+    const ingredientMatches = content.ingredients.map(line => ({ line, score: hits(line, terms) }))
+      .sort((a, b) => b.score - a.score);
+    const ingredients = ingredientMatches.slice(0, 5).map(item => excerpt(item.line, 100, terms));
+    const summary = excerpt(content.summary, 160, terms);
+    // Credits belong to the private draft. Approved editions contain their own frozen method and chef notes.
+    const lines = [
+      { field: "credit", text: approved ? "" : (content.source?.credit ?? "") },
+      { field: "chefNotes", text: content.chefNotes ?? "" },
+      ...content.method.map((text, index) => ({ field: "method", step: index + 1, text })),
+    ];
+    const supporting = lines.map(line => ({ line, score: hits(line.text, terms) }))
+      .filter(item => item.score > 0).sort((a, b) => b.score - a.score);
+    const evidence = supporting.slice(0, 3).map(({ line }) => ({ ...line, text: excerpt(line.text, 160, terms) }));
+    const cooks = history.slice(0, 2).map(({ cook, observations }) => {
+      const notes = excerpt(cook.notes, 160, terms);
+      const changes = excerpt(cook.changes, 160, terms);
+      return {
+        id: cook.id, recipeRevision: cook.recipeRevision, cookedOn: cook.cookedOn, rating: cook.rating, changes, notes,
+        detailsTruncated: notes !== cook.notes || changes !== cook.changes,
+        observations: observations.slice(0, 2).map(({ note }) => note),
+        omittedObservations: Math.max(0, observations.length - 2),
+      };
+    });
+    return {
+      id: recipe.id, title: content.title, edition: approved ? "approved" : "draft",
+      revision: approved?.revision ?? recipe.revision, ...recipeLinks(origin, { id: recipe.id, draft: content, published: approved }),
+      duration: content.duration, summary, ingredients, detailsTruncated: summary !== content.summary
+        || ingredients.length !== ingredientMatches.length || ingredients.some((line, index) => line !== ingredientMatches[index].line)
+        || evidence.some((item, index) => item.text !== supporting[index].line.text),
+      evidence, omittedEvidence: supporting.length - evidence.length, cooks, omittedCooks: history.length - cooks.length,
+    };
+  });
+  return {
+    selection: search ? "text" : "recent", taste: book.taste,
+    matchedRecipes: ranked.length, omittedRecipes: ranked.length - recipes.length, recipes,
+  };
+}

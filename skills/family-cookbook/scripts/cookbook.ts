@@ -1,7 +1,9 @@
 import { basename } from "node:path";
+import { cookbookContext, privateUrl, recipeLinks } from "./context";
 
 const [command, ...args] = Bun.argv.slice(2);
-const help = `Usage: bun cookbook.ts book
+const help = `Usage: bun cookbook.ts context [terms ...]
+       bun cookbook.ts book
        bun cookbook.ts capture recipe.json [original-card]
        bun cookbook.ts photo file [source]
        bun cookbook.ts recipe UUID update.json
@@ -24,21 +26,6 @@ if (!url || !token) {
 function jsonFile(path: string | undefined) {
   if (!path) throw new Error(help);
   return Bun.file(path).json();
-}
-
-function privateUrl(origin: URL, view: "edit" | "read" | "cook", id: string) {
-  return new URL("/#" + view + "/" + encodeURIComponent(id), origin).href;
-}
-
-function recipeLinks(origin: URL, recipe: {
-  id: string; published?: unknown; draft?: { ingredients?: unknown[]; method?: unknown[] };
-}) {
-  const completeDraft = recipe.draft?.ingredients?.length && recipe.draft.method?.length;
-  const view = recipe.published ? "read" : completeDraft ? "cook" : undefined;
-  return {
-    recipeUrl: privateUrl(origin, "edit", recipe.id),
-    cookUrl: view ? privateUrl(origin, view, recipe.id) : undefined,
-  };
 }
 
 try {
@@ -73,13 +60,15 @@ try {
     method = "PUT";
     headers.set("Content-Type", "application/json");
     body = JSON.stringify(await jsonFile(args[1]));
-  } else if (command !== "book" || args.length) {
+  } else if (command !== "context" && (command !== "book" || args.length)) {
     throw new Error(help);
   }
   const response = await fetch(new URL(path, origin), { headers, method, body, redirect: "error", signal: AbortSignal.timeout(35_000) });
-  const data = await response.json().catch(() => null);
+  let data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error ?? "Cookbook returned HTTP " + response.status + ".");
-  if (command === "book" && Array.isArray(data.recipes)) {
+  if (command === "context") {
+    data = cookbookContext(origin, data, args);
+  } else if (command === "book" && Array.isArray(data.recipes)) {
     for (const recipe of data.recipes) Object.assign(recipe, recipeLinks(origin, recipe));
   } else if (command === "recipe" && data.id) {
     Object.assign(data, recipeLinks(origin, data));

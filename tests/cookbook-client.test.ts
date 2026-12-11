@@ -1,0 +1,119 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+
+const skill = join(import.meta.dir, "../skills/family-cookbook");
+const taste = { likes: "Lemon", avoids: "Sesame", equipment: "Rice cooker", notes: "Prefer mild." };
+
+function dish(id: string, title: string) {
+  return {
+    id, revision: 1, editedAt: "2026-01-01T12:00:00Z",
+    draft: { title, summary: "", duration: "", ingredients: ["1 shallot"], method: ["Slice it."] },
+  };
+}
+
+async function context(book: unknown, words: string[], expectedStatus = 200) {
+  const requests: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      requests.push(request.method + " " + new URL(request.url).pathname);
+      if (request.headers.get("Authorization") !== "Bearer test-pairing") return new Response(null, { status: 401 });
+      return Response.json(book, { status: expectedStatus });
+    },
+  });
+  try {
+    const run = Bun.spawn([process.execPath, "--no-env-file", "scripts/cookbook.ts", "context", ...words], {
+      cwd: skill, stdout: "pipe", stderr: "pipe", env: {
+        COOKBOOK_URL: server.url.origin, COOKBOOK_AGENT_TOKEN: "test-pairing",
+      },
+    });
+    const [stdout, stderr, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return { stdout, stderr, code, requests, origin: server.url.origin };
+  } finally {
+    await server.stop(true);
+  }
+}
+
+test("pantry lookup returns the matching edition, stated tastes and revision-linked cook evidence from a large book", async () => {
+  const original = dish("80e142a2-bacb-493a-bb9c-56d572d098dd", "Lemon barley");
+  const changed = { ...original, revision: 2, draft: { ...original.draft, title: "Lemon farro" },
+    published: { content: original.draft, revision: 1 } };
+  const others = Array.from({ length: 450 }, () => dish(crypto.randomUUID(), "Baked apple"));
+  const cook = { id: crypto.randomUUID(), recipeId: changed.id, recipeRevision: 1, cookedOn: "2026-03-03",
+    editedAt: "2026-03-03T12:00:00Z", changes: "Added preserved lime", notes: "Needed less salt", rating: 4 };
+  const observation = { id: crypto.randomUUID(), cookId: cook.id, text: "Reduce salt with preserved lime." };
+  const book = { recipes: [...others, changed], taste, cooks: [cook], observations: [observation] };
+  const run = await context(book, ["barley"]);
+  expect(run.code, run.stderr).toBe(0);
+  expect(run.requests).toEqual(["GET /api/book"]);
+  const answer = JSON.parse(run.stdout);
+  expect(answer.taste).toEqual(taste);
+  expect(answer.matchedRecipes).toBe(1);
+  expect(answer.recipes[0]).toMatchObject({ id: changed.id, title: "Lemon barley", edition: "approved", revision: 1,
+    cookUrl: run.origin + "/#read/" + changed.id,
+    cooks: [{ id: cook.id, recipeRevision: 1, observations: [observation] }] });
+  expect(run.stdout).not.toContain("Baked apple");
+  expect(run.stdout.length).toBeLessThan(4096);
+
+  const newer = JSON.parse((await context(book, ["farro"])).stdout);
+  expect(newer.recipes[0]).toMatchObject({ title: "Lemon farro", edition: "draft", revision: 2 });
+  expect(new URL(newer.recipes[0].cookUrl).hash).toBe("#cook/" + changed.id);
+  const feedback = JSON.parse((await context(book, ["preserved", "lime"])).stdout);
+  expect(feedback.recipes[0].cooks[0].observations).toEqual([observation]);
+  const missing = JSON.parse((await context(book, ["pistachio"])).stdout);
+  expect(missing).toMatchObject({ taste, selection: "text", matchedRecipes: 0, recipes: [] });
+  const broad = JSON.parse((await context(book, [])).stdout);
+  expect(broad.selection).toBe("recent");
+  expect(broad.recipes[0].id).toBe(changed.id);
+  expect(broad.omittedRecipes).toBeGreaterThan(400);
+});
+
+test("context exits without emitting a shortlist for a denied or incompatible read", async () => {
+  for (const [body, status] of [[{ error: "The cookbook token was revoked." }, 401], [{ ok: true }, 200]] as const) {
+    const result = await context(body, ["citrus"], status);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(/revoked|unsupported|unrecognized/i);
+  }
+});
+
+test("common ingredient forms find evidence beyond the first excerpt and signal the omitted material", async () => {
+  const item = dish(crypto.randomUUID(), "Soft egg custard");
+  item.draft.ingredients = ["cream", "milk", "chives", "salt", "pepper", "one beaten egg"];
+  const cook = { id: crypto.randomUUID(), recipeId: item.id, recipeRevision: 1, cookedOn: "2026-05-14",
+    editedAt: "2026-05-14T20:30:00Z", changes: "", notes: "The custard set well. ".repeat(14) + "Try scallions.", rating: 4 };
+  const observations = ["Try chopped scallions.", "Steamed in ramekins.", "Room for more herbs."].map(text =>
+    ({ id: crypto.randomUUID(), cookId: cook.id, text }));
+  const otherCooks = ["2026-04-01", "2026-03-10"].map(cookedOn =>
+    ({ ...cook, id: crypto.randomUUID(), cookedOn, editedAt: cookedOn + "T12:00:00Z", notes: "Set well." }));
+  const book = { recipes: [item, dish(crypto.randomUUID(), "Eggplant noodles")], taste,
+    cooks: [cook, ...otherCooks], observations };
+  const result = await context(book, ["eggs"]);
+  expect(result.code, result.stderr).toBe(0);
+  const answer = JSON.parse(result.stdout);
+  expect(answer.matchedRecipes).toBe(1);
+  expect(answer.recipes[0]).toMatchObject({ id: item.id, detailsTruncated: true, omittedCooks: 1 });
+  expect(answer.recipes[0].ingredients).toContain("one beaten egg");
+  const history = JSON.parse((await context(book, ["scallion"])).stdout).recipes[0].cooks;
+  expect(history[0]).toMatchObject({ id: cook.id, detailsTruncated: true, omittedObservations: 1 });
+  expect(history[0].notes).toContain("Try scallions.");
+});
+
+test("family credit, method and chef-note matches explain the correct edition", async () => {
+  const original = dish(crypto.randomUUID(), "Bean stew");
+  const item = { ...original, revision: 2,
+    published: { revision: 1, content: { ...original.draft, method: ["Finish under the broiler."],
+      chefNotes: "The broiler browns the crumbs." } },
+    draft: { ...original.draft, method: ["Serve cold."], source: { credit: "Aunt Della", note: "Private unrelated review note" } },
+  };
+  const book = { recipes: [item], taste, cooks: [], observations: [] };
+  const family = JSON.parse((await context(book, ["Della"])).stdout).recipes[0];
+  expect(family).toMatchObject({ id: item.id, edition: "draft", revision: 2 });
+  expect(family.evidence).toContainEqual({ field: "credit", text: "Aunt Della" });
+  const older = JSON.parse((await context(book, ["broiler"])).stdout).recipes[0];
+  expect(older).toMatchObject({ edition: "approved", revision: 1, omittedEvidence: 0 });
+  expect(older.evidence).toContainEqual({ field: "method", step: 1, text: "Finish under the broiler." });
+  expect(older.evidence).toContainEqual({ field: "chefNotes", text: "The broiler browns the crumbs." });
+  expect(JSON.stringify(older)).not.toContain("Aunt Della");
+  expect(JSON.stringify([family, older])).not.toContain("Private unrelated review note");
+});
