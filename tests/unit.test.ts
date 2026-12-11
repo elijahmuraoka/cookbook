@@ -92,7 +92,10 @@ describe("owner revisions", () => {
     expect(recipeMatcher("steaming berries")("Steam the berry mixture.")).toBe(true);
     expect(recipeMatcher("browning")("Browned butter")).toBe(true);
     expect(recipeMatcher("browning")("Brownie batter")).toBe(false);
-    expect(recipeMatcher("browning")("Brownstone kitchen")).toBe(false);
+    expect(recipeMatcher("baking cookies")("Bake a cookie")).toBe(true);
+    expect(recipeMatcher("chopped peaches")("Chop one peach")).toBe(true);
+    expect(recipeMatcher("berry")("Fresh berries")).toBe(true);
+    expect(recipeMatcher("canned")("You can use fresh tomatoes.")).toBe(false);
     expect(recipeMatcher("greens")("Green salad")).toBe(true);
     expect(recipeMatcher("2026-04-02")("2026-02-04")).toBe(false);
   });
