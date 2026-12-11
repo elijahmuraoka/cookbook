@@ -1030,7 +1030,7 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await picker.selectOption(cardId);
   await expect(preview.getByRole("heading", { name: card.title, exact: true })).toBeVisible();
   await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Step 1\.\s*Dice the pears\.$/);
-  const originalLink = preview.getByRole("link", { name: "Open original recipe card in a new tab" });
+  const originalLink = preview.getByRole("link", { name: "Open card in a new tab" });
   const originalPath = "/api/media/" + original.id;
   await expect(originalLink).toHaveAttribute("href", originalPath);
   await expect(originalLink.getByRole("img", { name: original.alt })).toBeVisible();

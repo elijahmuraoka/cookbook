@@ -92,7 +92,7 @@ export default function AppearancePreview({ sheet, recipes, name, theme, dark, p
           </>}
         </div>
         {photo && <figure className={"proof-figure" + (dishPhoto ? " dish" : "")}>
-          {original ? <a href={"/api/media/" + original.id} target="_blank" rel="noopener noreferrer" aria-label="Open original recipe card in a new tab">
+          {original ? <a href={"/api/media/" + original.id} target="_blank" rel="noopener noreferrer" aria-label="Open card in a new tab">
             <Photo photo={original} eager /><span>Open card ↗</span>
           </a> : <Photo photo={photo} eager />}
         </figure>}

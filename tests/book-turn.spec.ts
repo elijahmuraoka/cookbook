@@ -120,15 +120,11 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
     expect(Math.abs(await paperMark() - (x - 55))).toBeLessThan(4);
     await page.mouse.move(x - 250, y, { steps: 5 });
     expect(await angle()).toBeGreaterThan(firstAngle);
-    if (process.env.COOKBOOK_TURN_EVIDENCE) {
-      await page.screenshot({ path: info.outputPath("page-in-hand.png") });
-      const paper = await page.locator(".book-area > .bound-reader .book-sheet").boundingBox();
-      await page.mouse.move(x - paper!.width * .78, y, { steps: 6 });
-      await page.screenshot({ path: info.outputPath("page-back.png") });
-    }
     const paperWidth = (await page.locator(".book-area > .bound-reader .book-sheet").boundingBox())!.width;
+    if (process.env.COOKBOOK_TURN_EVIDENCE) await page.screenshot({ path: info.outputPath("page-in-hand.png") });
     await page.mouse.move(x - paperWidth * .7, y, { steps: 5 });
     await expectFace("back");
+    if (process.env.COOKBOOK_TURN_EVIDENCE) await page.screenshot({ path: info.outputPath("page-back.png") });
     await page.mouse.move(x - 12, y, { steps: 5 });
     await expectFace("front");
     await page.mouse.up();
@@ -147,7 +143,9 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
     await expect(book).toHaveAttribute("data-turn", "next");
     expect(await page.locator(".book-turn-front .method > li").count()).toBeGreaterThan(0);
     expect(await page.locator(".book-turn-front .method > li").count()).toBeLessThan(45);
-    expect((await page.locator(".book-turn-leaf").boundingBox())!.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
+    // Measure the captured surface before the raised corner changes its bounds.
+    const capturedHeight = await book.locator(".book-turn-leaf").evaluate((el: HTMLElement) => el.offsetHeight);
+    expect(capturedHeight).toBeLessThanOrEqual(page.viewportSize()!.height + 1);
     await page.mouse.up();
     await expect(book).not.toHaveAttribute("data-turn", /.+/);
     await nextGrip.scrollIntoViewIfNeeded();
