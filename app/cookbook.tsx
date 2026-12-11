@@ -280,6 +280,12 @@ function Preview({ recipe, onApproved, onRefresh, onExpired, go }: {
     </>} />;
 }
 
+function journalTarget(route: string) {
+  const [view, id, section, cook] = route.split("/");
+  if (view === "#settings" && id === "review" && section) return "review-" + section;
+  if (view === "#edit" && section === "cook" && cook) return "cook-" + cook;
+}
+
 export default function Cookbook() {
   const [book, setBook] = useState<BookView | null>(null);
   const [auth, setAuth] = useState<"loading" | "signin" | "owner">("loading");
@@ -305,6 +311,7 @@ export default function Cookbook() {
 
   useEffect(() => {
     routeRef.current = location.hash || "#library";
+    pageFocus.current = !!journalTarget(routeRef.current);
     setRoute(routeRef.current);
     function hashChange() {
       const next = location.hash || "#library";
@@ -350,10 +357,11 @@ export default function Cookbook() {
   useEffect(() => {
     if (!pageFocus.current || auth !== "owner" || routeLoading) return;
     pageFocus.current = false;
-    const review = route.startsWith("#settings/review/") && document.getElementById("review-" + route.split("/")[2]);
-    if (review) {
-      review.focus({ preventScroll: true });
-      review.scrollIntoView({ block: "center" });
+    const target = journalTarget(route);
+    const entry = target && document.getElementById(target);
+    if (entry) {
+      entry.focus({ preventScroll: true });
+      entry.scrollIntoView({ block: "center" });
       return;
     }
     document.querySelector<HTMLElement>("#main-content main")?.focus({ preventScroll: true });

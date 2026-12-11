@@ -374,6 +374,7 @@ summary { min-height: 44px; padding-block: .55rem; cursor: pointer; color: var(-
 
 .cook-journal { margin-top: 2.5rem; border-top: 1px solid var(--line); padding-top: 1.15rem; }
 .cook-entry { border-bottom: 1px solid var(--line); padding-block: .85rem; }
+.cook-entry[tabindex]:focus { outline: 2px solid var(--focus-ring); outline-offset: 4px; border-radius: var(--radius); }
 .cook-entry p + p { margin-top: .4rem; }
 .cook-entry .back + .text-button { margin-inline-start: 1.2rem; }
 .journal-form { margin-top: .75rem; }

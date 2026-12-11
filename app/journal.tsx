@@ -226,7 +226,7 @@ export function RecipeJournal({ recipeId, recipeRevision, cooks, pending, refres
     {editing !== undefined && <CookForm key={editing?.id ?? "new"} recipeId={recipeId} recipeRevision={recipeRevision} cook={editing} close={() => setEditing(undefined)}
       onExpired={onExpired} onDirty={onDirty} refreshCook={refreshCook}
       save={cook => { refreshCook(cook); setEditing(undefined); }} />}
-    {rows.map(cook => <article className="cook-entry" key={cook.id}>
+    {rows.map(cook => <article className="cook-entry" key={cook.id} id={"cook-" + cook.id} tabIndex={-1}>
       <div className="reading-head"><h3><CookDate day={cook.cookedOn} /></h3>
         {editing === undefined && <button className="text-button" type="button" onClick={() => setEditing(cook)}>Edit cook</button>}
       </div>
@@ -234,7 +234,7 @@ export function RecipeJournal({ recipeId, recipeRevision, cooks, pending, refres
       {cook.changes && <p><strong>Changes</strong> {cook.changes}</p>}
       {cook.notes && <p>{cook.notes}</p>}
       {pending?.some(item => item.cookId === cook.id) && <p className="quiet">
-        Your feedback changed. <a className="back" href={"#settings/review/" + cook.id}>Review what the cookbook learned</a>
+        The feedback changed. <a className="back" href={"#settings/review/" + cook.id}>Review what the cookbook learned</a>
       </p>}
       {cook.photos.length > 0 && <div className="journal-photos">{cook.photos.map(photo => <figure key={photo.id}>
         <Photo photo={photo} decorative={!!photo.alt} />
@@ -295,7 +295,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
           const canReview = !!cook && hasFeedback(cook);
           const firstForCook = pending && book.pendingObservations?.find(item => item.cookId === cook?.id)?.id === observation.id;
           const source = cook && <div className="note-source">
-            {recipe && <a href={"#edit/" + recipe.id}>{recipe.draft.title}</a>}
+            {recipe && <a href={"#edit/" + recipe.id + "/cook/" + cook.id}>{recipe.draft.title}</a>}
             <p className="quiet"><CookDate day={cook.cookedOn} />{cook.rating && " · " + cook.rating + " of 5"}</p>
             {cook.changes && <p><strong>Changes</strong> {cook.changes}</p>}
             {cook.notes && <p>{cook.notes}</p>}
@@ -305,7 +305,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
             {pending && source}
             <div>
               {pending && <p className="quiet"><strong>Note paused</strong><br />{canReview
-                ? "You changed the cook. This note won’t guide suggestions until you review it."
+                ? "The feedback changed. This note won’t guide suggestions until you review it."
                 : "Add feedback to this cook before using this note again."}</p>}
               {editing ? <form className="journal-form" onSubmit={event => {
                 event.preventDefault();
@@ -317,7 +317,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
                       : book.observations?.map(item => item.id === saved.id ? saved : item),
                     pendingObservations: book.pendingObservations?.filter(item => item.id !== saved.id),
                   });
-                  setEditingObservation(null); setMessage("Observation saved.");
+                  setEditingObservation(null); setMessage(pending ? "Note saved." : "Observation saved.");
                 });
               }}>
                 <label className="field">Observation<textarea required maxLength={400} rows={2} value={editing.text}
@@ -340,7 +340,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
                       observations: book.observations?.filter(item => item.id !== observation.id),
                       pendingObservations: book.pendingObservations?.filter(item => item.id !== observation.id),
                     });
-                    setMessage("Observation forgotten.");
+                    setMessage(pending ? "Note forgotten." : "Observation forgotten.");
                   })}>{pending ? "Forget note" : "Forget observation"}</button>
                 </div>
               </>}

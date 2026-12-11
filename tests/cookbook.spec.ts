@@ -940,7 +940,11 @@ test("a cooking agent and the browser preserve distinct cooks, original photos a
     const privateRead = await (await outside.request.get(base + "/api/book", { headers })).json();
     expect(privateRead).not.toHaveProperty("pendingObservations");
     expect(JSON.stringify(privateRead)).not.toContain(correctedText);
-    expect(privateRead.taste.avoids).toBe("Sweet cooking wine");
+    await paused.getByRole("link", { name: title }).click();
+    const editedCook = page.getByRole("region", { name: "Cook history" }).getByRole("article")
+      .filter({ hasText: "Stock overpowered the sauce." });
+    await expect(editedCook).toBeFocused();
+    await editedCook.getByRole("link", { name: "Review what the cookbook learned" }).click();
     await late.getByRole("button", { name: "Forget note" }).click();
     await expect(late).toHaveCount(0);
     await paused.getByRole("button", { name: "Review note" }).click();

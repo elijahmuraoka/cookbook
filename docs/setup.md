@@ -91,7 +91,7 @@ Open [the restored cookbook](http://127.0.0.1:3001) and check a draft, its appro
 
 Before upgrading a live app, take a verified backup and rehearse the upgrade against the restored test store. To roll back compatible app code on Vercel, restore the prior known deployment on the private project and verify that it can read and preserve the current data. The deployment rollback keeps the store in place. If an older build needs earlier data, restore the pre-upgrade backup into a separate private store and verify it before switching traffic.
 
-If you change a cook’s feedback, check **Settings → Cooking preferences → Learned from your cooks**. A paused note stays private until you review it. Use **Review note** to keep or edit it, then **Use this note**. Choose **Forget observation** to remove it.
+If you change a cook’s feedback, check **Settings → Cooking preferences → Learned from your cooks**. A paused note stays private until you review it. Use **Review note** to keep or edit it, then **Use this note**. Choose **Forget note** to remove it. The recipe title takes you to the exact cook that informed the note.
 
 Keep the current backup tool with your archive. Releases predating paused observations can still read the store but cannot review those notes, and their backup tools omit them. During a temporary rollback, stop writes and use the newer exporter. Restore an archive with paused notes using a version that supports them.
 
