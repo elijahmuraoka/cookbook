@@ -16,6 +16,8 @@ Use `bun --no-env-file scripts/cookbook.ts` from the installed skill root. These
 
 The `context` command reads the same private book as the owner and selects matches locally. Pass a few meaningful words, for example `context lentils lemon`. Check which edition the result describes before linking it. Up to three matches include the edition, revision, link, ingredient excerpts, and supporting cook IDs. Counts indicate additional results, cooks and observations. Try another term if a remembered dish is missing.
 
-For full directions, select the recipe ID from the `book` response and use `published.content` for the approved edition or `draft` for the draft. For example, with jq installed, set `recipe_id` to the result ID and run `bun --no-env-file scripts/cookbook.ts book | jq --arg id "$recipe_id" '.recipes[] | select(.id == $id)'`.
+The first match includes its ingredients in recipe order, method, summary and any chef notes when these fields fit within 5 KiB of JSON. With `detailsTruncated: false`, use those fields directly. Empty lists mean the draft itself is missing information. A cook’s own `detailsTruncated` flag refers to its notes and changes. Evidence excerpts only explain the match.
+
+For omitted directions you need, select the recipe ID from the `book` response and use `published.content` for the approved edition or `draft` for the draft. For example, with jq installed, set `recipe_id` to the result ID and run `bun --no-env-file scripts/cookbook.ts book | jq --arg id "$recipe_id" '.recipes[] | select(.id == $id)'`.
 
 Reload the book before updating an existing recipe or cook. A legacy draft-only token supports capture. Use an explicitly paired cooking token for lookup and later cooking records. The browser owns preferences, approval, and sharing. For first-time setup and endpoint details, use the cookbook repository’s setup guide.

@@ -40,7 +40,7 @@ test("pantry lookup returns the matching edition, stated tastes and revision-lin
     published: { content: original.draft, revision: 1 } };
   const others = Array.from({ length: 450 }, () => dish(crypto.randomUUID(), "Baked apple"));
   const cook = { id: crypto.randomUUID(), recipeId: changed.id, recipeRevision: 1, cookedOn: "2026-03-03",
-    editedAt: "2026-03-03T12:00:00Z", changes: "Added preserved lime", notes: "Needed less salt", rating: 4 };
+    editedAt: "2026-03-03T12:00:00Z", changes: "Added preserved lime. ".repeat(10), notes: "Needed less salt", rating: 4 };
   const observation = { id: crypto.randomUUID(), cookId: cook.id, text: "Reduce salt with preserved lime." };
   const book = { recipes: [...others, changed], taste, cooks: [cook], observations: [observation] };
   const run = await context(book, ["barley"]);
@@ -51,7 +51,7 @@ test("pantry lookup returns the matching edition, stated tastes and revision-lin
   expect(answer.matchedRecipes).toBe(1);
   expect(answer.recipes[0]).toMatchObject({ id: changed.id, title: "Lemon barley", edition: "approved", revision: 1,
     cookUrl: run.origin + "/#read/" + changed.id,
-    cooks: [{ id: cook.id, recipeRevision: 1, observations: [observation] }] });
+    cooks: [{ id: cook.id, recipeRevision: 1, changes: cook.changes, observations: [observation] }] });
   expect(run.stdout).not.toContain("Baked apple");
   expect(run.stdout.length).toBeLessThan(4096);
 
@@ -92,7 +92,7 @@ test("common ingredient forms find evidence beyond the first excerpt and signal 
   expect(result.code, result.stderr).toBe(0);
   const answer = JSON.parse(result.stdout);
   expect(answer.matchedRecipes).toBe(1);
-  expect(answer.recipes[0]).toMatchObject({ id: item.id, detailsTruncated: true, omittedCooks: 1 });
+  expect(answer.recipes[0]).toMatchObject({ id: item.id, detailsTruncated: false, omittedCooks: 1 });
   expect(answer.recipes[0].ingredients).toContain("one beaten egg");
   const history = JSON.parse((await context(book, ["scallion"])).stdout).recipes[0].cooks;
   expect(history[0]).toMatchObject({ id: cook.id, detailsTruncated: true, omittedObservations: 1 });
@@ -116,4 +116,40 @@ test("family credit, method and chef-note matches explain the correct edition", 
   expect(older.evidence).toContainEqual({ field: "chefNotes", text: "The broiler browns the crumbs." });
   expect(JSON.stringify(older)).not.toContain("Aunt Della");
   expect(JSON.stringify([family, older])).not.toContain("Private unrelated review note");
+});
+
+test("a single lookup gives the top edition in cooking order and keeps other results compact", async () => {
+  const base = dish(crypto.randomUUID(), "Herb rolls");
+  const approved = { ...base.draft, yield: "Makes 8", ingredients: ["flour", "yeast", "salt", "water", "oil", "basil"],
+    method: ["Mix the dough.", "- Fold in the basil.", "Bake until golden."], chefNotes: "Rest before slicing." };
+  const item = { ...base, published: { content: approved, revision: 1 }, revision: 2,
+    draft: { ...base.draft, method: ["Unshared revision"], source: { note: "Unshared source" } } };
+  const second = dish(crypto.randomUUID(), "Basil soup");
+  second.draft.method = ["Secondary directions"];
+  const run = await context({ recipes: [second, item], taste, cooks: [], observations: [] }, ["herb", "rolls", "basil"]);
+  expect(run.requests).toEqual(["GET /api/book"]);
+  const [first, next] = JSON.parse(run.stdout).recipes;
+  expect(first).toMatchObject({ edition: "approved", revision: 1, ingredients: approved.ingredients,
+    method: approved.method, yield: approved.yield, chefNotes: approved.chefNotes, detailsTruncated: false });
+  expect(next.method).toBeUndefined();
+  expect(next.detailsTruncated).toBe(true);
+  expect(run.stdout).not.toContain("Unshared");
+  expect(run.stdout).not.toContain("Secondary directions");
+});
+
+test("oversize directions stay excerpted and sparse drafts never masquerade as cookable", async () => {
+  const long = dish(crypto.randomUUID(), "Saffron buns");
+  long.draft.method = Array(10).fill("焼".repeat(220));
+  const sparse = dish(crypto.randomUUID(), "Plum jam");
+  sparse.draft.method = [];
+  const book = { recipes: [long, sparse], taste, cooks: [], observations: [] };
+  const output = await context(book, ["saffron"]);
+  const large = JSON.parse(output.stdout).recipes[0];
+  expect(large.detailsTruncated).toBe(true);
+  expect(large.method).toBeUndefined();
+  expect(output.stdout.length).toBeLessThan(2048);
+  const partial = JSON.parse((await context(book, ["plum"])).stdout).recipes[0];
+  expect(partial.cookUrl).toBeUndefined();
+  expect(partial.recipeUrl).toContain("#edit/");
+  expect(partial.method).toEqual([]);
 });

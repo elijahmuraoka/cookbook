@@ -1,6 +1,6 @@
 // This skill is also installed on its own, without the web application's dependencies.
 type Content = {
-  title: string; summary: string; duration: string; ingredients: string[]; method: string[]; chefNotes?: string; source?: { credit?: string };
+  title: string; summary: string; duration: string; yield?: string; ingredients: string[]; method: string[]; chefNotes?: string; source?: { credit?: string };
 };
 type Recipe = {
   id: string; revision: number; editedAt: string; draft: Content; published?: { revision: number; content: Content };
@@ -108,12 +108,19 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
   }).filter(row => !search || row.score > 0)
     .sort((a, b) => b.score - a.score || b.lastActivity.localeCompare(a.lastActivity) || a.recipe.id.localeCompare(b.recipe.id));
 
-  const recipes = ranked.slice(0, 3).map(({ recipe, approved, history }) => {
+  const recipes = ranked.slice(0, 3).map(({ recipe, approved, history }, rank) => {
     const content = approved?.content ?? recipe.draft;
-    const ingredientMatches = content.ingredients.map(line => ({ line, score: hits(line, terms) }))
-      .sort((a, b) => b.score - a.score);
-    const ingredients = ingredientMatches.slice(0, 5).map(item => excerpt(item.line, 100, terms));
-    const summary = excerpt(content.summary, 160, terms);
+    // Most requests can use one read. Never mix an approved recipe with its newer draft
+    // or copy private source material into the cooking instructions.
+    const directions = {
+      summary: content.summary, ingredients: content.ingredients, method: content.method, chefNotes: content.chefNotes,
+    };
+    const complete = rank === 0 && Buffer.byteLength(JSON.stringify(directions)) <= 5 * 1024;
+    const details = complete ? directions : {
+      summary: excerpt(content.summary, 160, terms),
+      ingredients: content.ingredients.map(line => ({ line, score: hits(line, terms) }))
+        .sort((a, b) => b.score - a.score).slice(0, 5).map(item => excerpt(item.line, 100, terms)),
+    };
     // Credits belong to the private draft. Approved editions contain their own frozen method and chef notes.
     const lines = [
       { field: "credit", text: approved ? "" : (content.source?.credit ?? "") },
@@ -123,9 +130,10 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
     const supporting = lines.map(line => ({ line, score: hits(line.text, terms) }))
       .filter(item => item.score > 0).sort((a, b) => b.score - a.score);
     const evidence = supporting.slice(0, 3).map(({ line }) => ({ ...line, text: excerpt(line.text, 160, terms) }));
-    const cooks = history.slice(0, 2).map(({ cook, observations }) => {
-      const notes = excerpt(cook.notes, 160, terms);
-      const changes = excerpt(cook.changes, 160, terms);
+    const cooks = history.slice(0, 2).map(({ cook, observations }, index) => {
+      const limit = rank === 0 && index === 0 ? 320 : 160;
+      const notes = excerpt(cook.notes, limit, terms);
+      const changes = excerpt(cook.changes, limit, terms);
       return {
         id: cook.id, recipeRevision: cook.recipeRevision, cookedOn: cook.cookedOn, rating: cook.rating, changes, notes,
         detailsTruncated: notes !== cook.notes || changes !== cook.changes,
@@ -136,9 +144,7 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
     return {
       id: recipe.id, title: content.title, edition: approved ? "approved" : "draft",
       revision: approved?.revision ?? recipe.revision, ...recipeLinks(origin, { id: recipe.id, draft: content, published: approved }),
-      duration: content.duration, summary, ingredients, detailsTruncated: summary !== content.summary
-        || ingredients.length !== ingredientMatches.length || ingredients.some((line, index) => line !== ingredientMatches[index].line)
-        || evidence.some((item, index) => item.text !== supporting[index].line.text),
+      duration: content.duration, yield: content.yield, ...details, detailsTruncated: !complete,
       evidence, omittedEvidence: supporting.length - evidence.length, cooks, omittedCooks: history.length - cooks.length,
     };
   });
