@@ -258,16 +258,22 @@ test("photo lookup bounds large results, preserves recipe associations and fails
   }
 });
 
-test("cook history links distinguish attempts and photo lookup keeps dates together", async () => {
+test("full book links each cook to its own history even beyond the shortlist", async () => {
+  const recipe = dish(crypto.randomUUID(), "Rye toast");
+  const cooks = Array.from({ length: 3 }, () => ({ id: crypto.randomUUID(), recipeId: recipe.id }));
+  const full = await context({ recipes: [recipe], cooks }, [], 200, "book");
+  expect(full.code, full.stderr).toBe(0);
+  expect(JSON.parse(full.stdout).cooks.map((cook: { historyUrl: string }) => cook.historyUrl)).toEqual(
+    cooks.map(cook => full.origin + "/#edit/" + recipe.id + "/cook/" + cook.id));
+});
+
+test("photo lookup keeps the whole date together and matches caption fragments", async () => {
   const recipe = dish(crypto.randomUUID(), "Oat rolls");
   const cooks = ["2026-04-02", "2026-02-04"].map((cookedOn, i) => ({
     id: crypto.randomUUID(), recipeId: recipe.id, cookedOn, changes: "", notes: "",
     photos: [{ id: "dish-" + String(i).repeat(64) + ".webp", alt: "Browning in the oven" }],
   }));
   const book = { recipes: [recipe], cooks };
-  const full = await context(book, [], 200, "book");
-  expect(JSON.parse(full.stdout).cooks.map((cook: { historyUrl: string }) => cook.historyUrl)).toEqual(
-    cooks.map(cook => full.origin + "/#edit/" + recipe.id + "/cook/" + cook.id));
   const find = async (query: string) => JSON.parse((await context(book, [query], 200, "find-photos")).stdout);
   expect((await find("cook 2026-04-02")).photos.map((p: { cookedOn: string }) => p.cookedOn)).toEqual(["2026-04-02"]);
   expect((await find("browni")).matchedPhotos).toBe(2);
