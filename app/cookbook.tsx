@@ -280,6 +280,12 @@ function Preview({ recipe, onApproved, onRefresh, onExpired, go }: {
     </>} />;
 }
 
+function journalTarget(route: string) {
+  const [view, id, section, cook] = route.split("/");
+  if (view === "#settings" && id === "review" && section) return "review-" + section;
+  if (view === "#edit" && section === "cook" && cook) return "cook-" + cook;
+}
+
 export default function Cookbook() {
   const [book, setBook] = useState<BookView | null>(null);
   const [auth, setAuth] = useState<"loading" | "signin" | "owner">("loading");
@@ -305,6 +311,7 @@ export default function Cookbook() {
 
   useEffect(() => {
     routeRef.current = location.hash || "#library";
+    pageFocus.current = !!journalTarget(routeRef.current);
     setRoute(routeRef.current);
     function hashChange() {
       const next = location.hash || "#library";
@@ -350,6 +357,13 @@ export default function Cookbook() {
   useEffect(() => {
     if (!pageFocus.current || auth !== "owner" || routeLoading) return;
     pageFocus.current = false;
+    const target = journalTarget(route);
+    const entry = target && document.getElementById(target);
+    if (entry) {
+      entry.focus({ preventScroll: true });
+      entry.scrollIntoView({ block: "center" });
+      return;
+    }
     document.querySelector<HTMLElement>("#main-content main")?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [route, auth, routeLoading]);
@@ -434,12 +448,20 @@ export default function Cookbook() {
   const bookPalette = themeSettings?.accentColor
     ? accentPalette(themeSettings.accentColor, dark, themeSettings.secondaryColor) : undefined;
   const journal = book && selected && <RecipeJournal key={selected.id} recipeId={selected.id} cooks={book.cooks ?? []}
+    pending={book.pendingObservations}
     recipeRevision={view === "read" && selected.published ? selected.published.revision : selected.revision}
     onExpired={expiredSession} onDirty={value => { cookDirty.current = value; }}
-    refreshCook={cook => updateBook(current => {
+    refreshCook={({ feedback, ...cook }) => updateBook(current => {
       const other = current.cooks?.find(item => item.id === cook.id);
       if (other && other.revision > cook.revision) return current;
-      return { ...current, cooks: [...(current.cooks ?? []).filter(item => item.id !== cook.id), cook] };
+      const next = { ...current, cooks: [...(current.cooks ?? []).filter(item => item.id !== cook.id), cook] };
+      // The agent may have added a note while this form was open.
+      if (feedback) {
+        for (const key of ["observations", "pendingObservations"] as const) {
+          next[key] = [...(current[key] ?? []).filter(item => item.cookId !== cook.id), ...feedback[key]];
+        }
+      }
+      return next;
     })} />;
   function rememberChecks(key: string, list: number[]) {
     setChecks(current => ({ ...current, [key]: list }));

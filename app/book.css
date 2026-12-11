@@ -141,33 +141,47 @@
   background: linear-gradient(270deg, var(--book-shadow, #28231c25), transparent 48%);
 }
 .book-turn-leaf {
+  /* Keep the spine fixed and lift the loose corner as the paper turns.
+     Skew before rotation so the grabbed edge never drifts horizontally. */
+  --lift: -1.35deg;
   transform-style: preserve-3d;
-  transform: rotateY(var(--turn-angle, 0rad));
+  transform: rotateY(var(--turn-angle, 0rad)) skewY(calc(var(--lift) * var(--turn-shade, 0)));
   transform-origin: left center;
 }
-.book-area[data-turn="previous"] .book-turn-leaf { transform-origin: right center; }
+.book-area[data-turn="previous"] .book-turn-leaf {
+  --lift: 1.35deg;
+  transform-origin: right center;
+}
 
 .book-turn-front, .book-turn-back {
+  --across: 90deg;
+  --edge: 14px;
+  --cast: color-mix(in srgb, var(--book-shadow) calc(100% * var(--turn-shade, 0)), transparent);
   position: absolute;
   inset: 0;
   overflow: hidden;
   border-radius: var(--radius);
   backface-visibility: hidden;
   background: var(--field);
+  box-shadow: var(--edge) 0 34px -7px var(--cast), 0 0 8px var(--cast);
+}
+.book-turn-back { transform: rotateY(180deg); }
+.book-area:not([data-turn-back]) .book-turn-back,
+.book-area[data-turn-back] .book-turn-front { visibility: hidden; }
+
+/* The outer edge changes sides when we see the back of the sheet. */
+.book-area[data-turn="previous"] .book-turn-front,
+.book-area[data-turn="next"] .book-turn-back {
+  --across: 270deg;
+  --edge: -14px;
 }
 .book-turn-front::after, .book-turn-back::after {
   content: "";
   position: absolute;
   inset: 0;
   opacity: var(--turn-shade, 0);
-  background: linear-gradient(90deg, var(--book-shadow, #28231c18), transparent 28%);
-}
-.book-area[data-turn="previous"] :is(.book-turn-front, .book-turn-back)::after {
-  background: linear-gradient(270deg, var(--book-shadow, #28231c18), transparent 28%);
-}
-.book-turn-back {
-  transform: rotateY(180deg);
-  background: var(--field);
+  background: linear-gradient(var(--across), var(--book-shadow), transparent 32%,
+    transparent 68%, var(--book-shadow) 89%, #fff1 98%, var(--book-shadow));
 }
 .book-turn-front .turn-face-content {
   /* Keep the sticky recipe navigation below the shading on this face. */

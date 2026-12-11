@@ -16,6 +16,7 @@ export const tasteSchema = z.object({ likes: tasteText, avoids: tasteText, equip
 export const observationSchema = z.object({ cookId: idSchema, text: z.string().trim().min(1).max(400) });
 export const observationCorrectionSchema = observationSchema.pick({ text: true }).extend({
   expectedText: observationSchema.shape.text,
+  expectedCookRevision: z.number().int().positive().optional(),
 });
 
 export type CookInput = z.infer<typeof cookSchema>;
@@ -24,6 +25,26 @@ export type Taste = z.infer<typeof tasteSchema>;
 export type Observation = z.infer<typeof observationSchema> & { id: string };
 
 export const emptyTaste: Taste = { likes: "", avoids: "", equipment: "", notes: "" };
+
+export function feedbackForCook(book: Pick<Book, "observations" | "pendingObservations">, id: string) {
+  return {
+    observations: book.observations?.filter(item => item.cookId === id) ?? [],
+    pendingObservations: book.pendingObservations?.filter(item => item.cookId === id) ?? [],
+  };
+}
+
+export function hasFeedback(cook: CookInput) {
+  return !!(cook.notes || cook.changes || cook.rating !== null);
+}
+
+// Keep paused notes out of the active list even for older readers.
+function pauseChangedFeedback(book: Book, previous: Cook, next: CookInput) {
+  if (previous.changes === next.changes && previous.notes === next.notes && previous.rating === next.rating) return;
+  const linked = book.observations?.filter(item => item.cookId === previous.id);
+  if (!linked?.length) return;
+  book.pendingObservations = [...(book.pendingObservations ?? []), ...linked];
+  book.observations = book.observations?.filter(item => item.cookId !== previous.id);
+}
 
 export function saveCook(book: Book, id: string, expectedRevision: number, content: CookInput, recipeRevision?: number): Cook {
   const recipe = book.recipes.find(item => item.id === content.recipeId);
@@ -48,12 +69,17 @@ export function saveCook(book: Book, id: string, expectedRevision: number, conte
     ...content, id, revision: revision + 1, recipeRevision: previous?.recipeRevision ?? recipeRevision ?? recipe.revision,
     editedAt: new Date().toISOString(),
   };
-  if (previous) cooks[index] = cook;
-  else cooks.push(cook);
+  if (previous) {
+    pauseChangedFeedback(book, previous, cook);
+    cooks[index] = cook;
+  } else cooks.push(cook);
   return cook;
 }
 
 export function recordObservation(book: Book, id: string, input: z.infer<typeof observationSchema>): Observation {
+  if (book.pendingObservations?.some(item => item.id === id || (item.cookId === input.cookId && item.text === input.text))) {
+    throw new RequestError(409, "This observation is waiting for owner review in Settings.");
+  }
   const observations = book.observations ??= [];
   const previous = observations.find(item => item.id === id);
   if (previous) {
@@ -61,7 +87,7 @@ export function recordObservation(book: Book, id: string, input: z.infer<typeof 
     throw new RequestError(409, "This observation ID was already used for different feedback.");
   }
   const cook = book.cooks?.find(item => item.id === input.cookId);
-  if (!cook || (!cook.notes && !cook.changes && cook.rating === null)) {
+  if (!cook || !hasFeedback(cook)) {
     throw new RequestError(422, "Record the cook feedback that supports this observation first.");
   }
   const observation = { id, ...input };
@@ -70,12 +96,36 @@ export function recordObservation(book: Book, id: string, input: z.infer<typeof 
 }
 
 export function correctObservation(book: Book, id: string, input: z.infer<typeof observationCorrectionSchema>): Observation {
-  const observation = book.observations?.find(item => item.id === id);
+  const pending = book.pendingObservations?.find(item => item.id === id);
+  const observation = pending ?? book.observations?.find(item => item.id === id);
   if (!observation) throw new RequestError(404, "This observation is no longer in the cookbook.");
-  if (observation.text === input.text) return observation;
+  if (pending && input.expectedCookRevision === undefined) {
+    throw new RequestError(409, "Open Settings to review the updated cook first.");
+  }
+  const cook = book.cooks?.find(item => item.id === observation.cookId);
+  if (input.expectedCookRevision !== undefined && input.expectedCookRevision !== cook?.revision) {
+    throw new RequestError(409, "This cook changed. Reload it before reviewing the observation.");
+  }
+  if (!pending && observation.text === input.text) return observation;
   if (observation.text !== input.expectedText) {
     throw new RequestError(409, "This observation changed. Reload it before saving again.");
   }
+  if (pending) {
+    if (!cook || !hasFeedback(cook)) throw new RequestError(422, "Add feedback to this cook before using the observation.");
+    removePending(book, id);
+    (book.observations ??= []).push(pending);
+  }
   observation.text = input.text;
   return observation;
+}
+
+function removePending(book: Book, id: string) {
+  if (!book.pendingObservations) return;
+  book.pendingObservations = book.pendingObservations.filter(item => item.id !== id);
+  if (!book.pendingObservations.length) delete book.pendingObservations;
+}
+
+export function forgetObservation(book: Book, id: string) {
+  removePending(book, id);
+  book.observations = book.observations?.filter(item => item.id !== id);
 }

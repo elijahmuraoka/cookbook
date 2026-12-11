@@ -922,7 +922,39 @@ test("a cooking agent and the browser preserve distinct cooks, original photos a
       data: { expectedText: firstText, text: correctedText } })).status()).toBe(200);
     expect((await page.request.patch(observationPath, { headers: ownerHeaders,
       data: { expectedText: firstText, text: "A stale edit" } })).status()).toBe(409);
-    await page.getByRole("article").filter({ has: page.getByText(correctedText, { exact: true }) })
+    await page.goto("/#cook/" + recipeId);
+    const previousCook = page.getByRole("article").filter({ hasText: "Better with stock" });
+    await previousCook.getByRole("button", { name: "Edit cook" }).click();
+    const lateNote = "Save a spoonful of stock for " + title;
+    expect((await outside.request.put(base + "/api/observations/" + randomUUID(), { headers,
+      data: { cookId: first, text: lateNote } })).ok()).toBeTruthy();
+    await page.getByLabel("How did it turn out?").fill("Stock overpowered the sauce.");
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await page.getByRole("link", { name: "Review what the cookbook learned" }).click();
+    const paused = page.getByRole("article").filter({ hasText: correctedText });
+    await expect(paused.getByText("Stock overpowered the sauce.")).toBeVisible();
+    const late = page.getByRole("article").filter({ hasText: lateNote });
+    await expect(late.getByText("Note paused")).toBeVisible();
+    await expect(paused).toBeFocused();
+    await expect(paused.getByText("Note paused")).toBeVisible();
+    const privateRead = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(privateRead).not.toHaveProperty("pendingObservations");
+    expect(JSON.stringify(privateRead)).not.toContain(correctedText);
+    await paused.getByRole("link", { name: title }).click();
+    const editedCook = page.getByRole("region", { name: "Cook history" }).getByRole("article")
+      .filter({ hasText: "Stock overpowered the sauce." });
+    await expect(editedCook).toBeFocused();
+    await editedCook.getByRole("link", { name: "Review what the cookbook learned" }).click();
+    await late.getByRole("button", { name: "Forget note" }).click();
+    await expect(late).toHaveCount(0);
+    await paused.getByRole("button", { name: "Review note" }).click();
+    const reviewedText = "Try water for " + title + ".";
+    await page.getByRole("textbox", { name: "Observation", exact: true }).fill(reviewedText);
+    await page.getByRole("button", { name: "Use this note" }).click();
+    await expect(page.getByText(reviewedText, { exact: true })).toBeVisible();
+    const reviewed = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(reviewed.observations).toContainEqual({ id: observation, cookId: first, text: reviewedText });
+    await page.getByRole("article").filter({ has: page.getByText(reviewedText, { exact: true }) })
       .getByRole("button", { name: "Forget observation" }).click();
     await expect(page.getByText("Observation forgotten.")).toBeVisible();
     await page.getByRole("button", { name: "Revoke cooking access" }).click();
@@ -992,16 +1024,19 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   const original = { ...await upload.json(), alt: "Synthetic handwritten card" };
   const ingredient = "1½ cups diced pears";
   const cardId = randomUUID();
+  const sparseCardId = randomUUID();
   const otherId = randomUUID();
   const titleOnlyId = randomUUID();
   const card = {
-    title: "Pear compote", summary: "", duration: "15 minutes", yield: "Serves 2",
+    title: "Pear Compote with Brown Butter, Toasted Hazelnuts, and a Lemon and Cardamom Syrup",
+    summary: "", duration: "15 minutes", yield: "Serves 2",
     ingredients: [ingredient], method: ["1. Dice the pears.", "2. Simmer until tender."],
     photos: [], cover: null, source: { credit: "", note: "", photo: original },
   };
   const other = { ...card, title: "Baked pears", method: ["Halve the pears."], source: { ...card.source, photo: null } };
   const titleOnly = { ...other, title: "Pear ideas", duration: "", yield: "", ingredients: [], method: [] };
-  for (const [id, content] of [[cardId, card], [otherId, other], [titleOnlyId, titleOnly]] as const) {
+  const sparseCard = { ...titleOnly, title: "Tea eggs", summary: "Steep and serve.", method: ["Serve warm."], source: card.source };
+  for (const [id, content] of [[cardId, card], [otherId, other], [titleOnlyId, titleOnly], [sparseCardId, sparseCard]] as const) {
     expect((await page.request.put("/api/recipes/" + id, { headers, data: { expectedRevision: 0, content } })).ok()).toBe(true);
   }
 
@@ -1012,13 +1047,33 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await picker.selectOption(titleOnlyId);
   await expect(preview.getByText("Ingredients and steps haven’t been added yet.")).toBeVisible();
   await expect(preview.getByRole("checkbox")).toHaveCount(0);
+  if (info.project.name === "phone") {
+    await picker.selectOption(sparseCardId);
+    await expect(preview.getByRole("img", { name: original.alt })).toBeVisible();
+    const description = preview.getByText(sparseCard.summary, { exact: true });
+    const title = await preview.getByRole("heading", { name: sparseCard.title, exact: true }).boundingBox();
+    const image = await preview.getByRole("img", { name: original.alt }).boundingBox();
+    expect(image!.y).toBeLessThanOrEqual(title!.y + 1);
+    expect(title!.x + title!.width).toBeLessThanOrEqual(image!.x);
+    const body = await description.boundingBox();
+    const spacing = await description.evaluate(el => parseFloat(getComputedStyle(el).marginTop));
+    expect(body!.y - (title!.y + title!.height)).toBeCloseTo(spacing, 0);
+  }
   await picker.selectOption(cardId);
   await expect(preview.getByRole("heading", { name: card.title, exact: true })).toBeVisible();
   await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Step 1\.\s*Dice the pears\.$/);
-  const originalLink = preview.getByRole("link", { name: "Open original recipe card in a new tab" });
+  const originalLink = preview.getByRole("link", { name: "Open card in a new tab" });
   const originalPath = "/api/media/" + original.id;
   await expect(originalLink).toHaveAttribute("href", originalPath);
   await expect(originalLink.getByRole("img", { name: original.alt })).toBeVisible();
+  if (info.project.name === "desktop") {
+    const heading = await preview.getByRole("heading", { name: card.title, exact: true }).boundingBox();
+    const photo = await originalLink.getByRole("img").boundingBox();
+    expect(heading).not.toBeNull();
+    expect(photo).not.toBeNull();
+    expect(heading!.x + heading!.width).toBeGreaterThanOrEqual(photo!.x + photo!.width - 1);
+    expect(heading!.y + heading!.height).toBeLessThanOrEqual(photo!.y + 1);
+  }
   expect(await (await page.request.get(originalPath)).body()).toEqual(image);
   expect((await request.get(originalPath)).status()).toBe(401);
 

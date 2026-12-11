@@ -112,3 +112,18 @@ test("rejects changed media before writing a new collection", async () => {
   expect(etag).toBeNull();
   expect(await readMedia(source.id)).toBeNull();
 });
+
+test("restoring a corrected cook preserves the pending note without making it active", async () => {
+  await seed();
+  await changeBook(book => {
+    const cook = book.cooks![0];
+    saveCook(book, cook.id, cook.revision, { ...cook, notes: "Too tart." });
+  });
+  const archive = join(root, "review");
+  await exportBackup(archive);
+  process.env.COOKBOOK_DATA_DIR = join(root, "target");
+  await restoreBackup(archive);
+  const { book } = await readBook();
+  expect(book.observations).toEqual([]);
+  expect(book.pendingObservations?.[0].text).toBe("Use less sugar when baking apples.");
+});

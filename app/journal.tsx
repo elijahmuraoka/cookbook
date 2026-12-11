@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { emptyTaste, type Cook, type CookInput, type Observation, type Taste } from "../lib/journal";
+import { emptyTaste, feedbackForCook, hasFeedback, type Cook, type CookInput, type Observation, type Taste } from "../lib/journal";
 import { maxUploadBytes, type Media } from "../lib/model";
 import { reconcileCook, type Choice } from "../lib/reconcile";
 import { smallerPhoto } from "./photo-upload";
 import { ApiError, ConflictChoices, Notice, Photo, request, type BookView } from "./ui";
 
+type SavedCook = Cook & { feedback?: ReturnType<typeof feedbackForCook> };
 type Update = (patch: Partial<BookView>) => void;
+
+function CookDate({ day }: { day: string | null }) {
+  return day ? <time dateTime={day}>{new Intl.DateTimeFormat("en", {
+    dateStyle: "long", timeZone: "UTC",
+  }).format(new Date(day))}</time> : <>Past cook</>;
+}
 
 function today() {
   const date = new Date();
@@ -20,8 +27,8 @@ function errorMessage(error: unknown, onExpired: () => void) {
 }
 
 function CookForm({ recipeId, recipeRevision, cook, save, refreshCook, close, onDirty, onExpired }: {
-  recipeId: string; recipeRevision: number; cook: Cook | null; save: (cook: Cook) => void; close: () => void;
-  refreshCook: (cook: Cook) => void; onDirty: (dirty: boolean) => void; onExpired: () => void;
+  recipeId: string; recipeRevision: number; cook: Cook | null; save: (cook: SavedCook) => void; close: () => void;
+  refreshCook: (cook: SavedCook) => void; onDirty: (dirty: boolean) => void; onExpired: () => void;
 }) {
   const [id] = useState(() => cook?.id ?? crypto.randomUUID());
   const [cookedRevision] = useState(cook?.recipeRevision ?? recipeRevision);
@@ -103,12 +110,12 @@ function CookForm({ recipeId, recipeRevision, cook, save, refreshCook, close, on
     saving.current = true;
     setBusy("save"); setError(""); setMessage("");
     function put(expectedRevision: number, content: CookInput) {
-      return request<Cook>("cooks/" + id, "PUT", { expectedRevision, recipeRevision: cookedRevision, content });
+      return request<SavedCook>("cooks/" + id, "PUT", { expectedRevision, recipeRevision: cookedRevision, content });
     }
     try {
       const base = original.current;
       const possibleCreate = unconfirmedCreate.current;
-      let saved: Cook;
+      let saved: SavedCook;
       try {
         saved = await put(base?.revision ?? 0, content);
       } catch (fault) {
@@ -117,10 +124,11 @@ function CookForm({ recipeId, recipeRevision, cook, save, refreshCook, close, on
         if (!base && !possibleCreate && uncertain) unconfirmedCreate.current = content;
         const compareTo = base ?? possibleCreate;
         if (!compareTo || fault.status !== 409) throw fault;
-        const latest = (await request<BookView>("book")).cooks?.find(item => item.id === id);
+        const snapshot = await request<BookView>("book");
+        const latest = snapshot.cooks?.find(item => item.id === id);
         if (!mounted.current) return;
         if (!latest || latest.recipeId !== recipeId || latest.recipeRevision !== cookedRevision || latest.revision <= (base?.revision ?? 0)) throw fault;
-        refreshCook(latest);
+        refreshCook({ ...latest, feedback: feedbackForCook(snapshot, id) });
         const merged = reconcileCook(compareTo, content, latest);
         if (merged.conflicts.length) {
           setConflict(latest); setChoices({});
@@ -203,8 +211,9 @@ function CookForm({ recipeId, recipeRevision, cook, save, refreshCook, close, on
   </form>;
 }
 
-export function RecipeJournal({ recipeId, recipeRevision, cooks, refreshCook, onDirty, onExpired }: {
-  recipeId: string; recipeRevision: number; cooks: Cook[]; refreshCook: (cook: Cook) => void;
+export function RecipeJournal({ recipeId, recipeRevision, cooks, pending, refreshCook, onDirty, onExpired }: {
+  pending?: Observation[];
+  recipeId: string; recipeRevision: number; cooks: Cook[]; refreshCook: (cook: SavedCook) => void;
   onDirty: (dirty: boolean) => void; onExpired: () => void;
 }) {
   const [editing, setEditing] = useState<Cook | null | undefined>(undefined);
@@ -217,15 +226,16 @@ export function RecipeJournal({ recipeId, recipeRevision, cooks, refreshCook, on
     {editing !== undefined && <CookForm key={editing?.id ?? "new"} recipeId={recipeId} recipeRevision={recipeRevision} cook={editing} close={() => setEditing(undefined)}
       onExpired={onExpired} onDirty={onDirty} refreshCook={refreshCook}
       save={cook => { refreshCook(cook); setEditing(undefined); }} />}
-    {rows.map(cook => <article className="cook-entry" key={cook.id}>
-      <div className="reading-head"><h3>{cook.cookedOn ? <time dateTime={cook.cookedOn}>{new Intl.DateTimeFormat("en", {
-        dateStyle: "long", timeZone: "UTC",
-      }).format(new Date(cook.cookedOn))}</time> : "Past cook"}</h3>
+    {rows.map(cook => <article className="cook-entry" key={cook.id} id={"cook-" + cook.id} tabIndex={-1}>
+      <div className="reading-head"><h3><CookDate day={cook.cookedOn} /></h3>
         {editing === undefined && <button className="text-button" type="button" onClick={() => setEditing(cook)}>Edit cook</button>}
       </div>
       {cook.rating && <p className="quiet">{cook.rating} of 5</p>}
       {cook.changes && <p><strong>Changes</strong> {cook.changes}</p>}
       {cook.notes && <p>{cook.notes}</p>}
+      {pending?.some(item => item.cookId === cook.id) && <p className="quiet">
+        The feedback changed. <a className="back" href={"#settings/review/" + cook.id}>Review what the cookbook learned</a>
+      </p>}
       {cook.photos.length > 0 && <div className="journal-photos">{cook.photos.map(photo => <figure key={photo.id}>
         <Photo photo={photo} decorative={!!photo.alt} />
         {photo.alt && <figcaption>{photo.alt}</figcaption>}
@@ -240,7 +250,13 @@ const tasteFields: Record<keyof Taste, string> = {
 
 export function CookingSettings({ book, update, onExpired }: { book: BookView; update: Update; onExpired: () => void }) {
   const [taste, setTaste] = useState(book.taste ?? emptyTaste);
-  const [editingObservation, setEditingObservation] = useState<{ id: string; expectedText: string; text: string } | null>(null);
+  const [editingObservation, setEditingObservation] = useState<{
+    id: string; expectedText: string; text: string; expectedCookRevision?: number;
+  } | null>(null);
+  const observations = [
+    ...(book.pendingObservations ?? []).map(note => ({ ...note, pending: true })),
+    ...(book.observations ?? []).map(note => ({ ...note, pending: false })),
+  ];
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -269,49 +285,69 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
         </label>)}</div>
         <button className="button secondary" type="submit" disabled={busy}>Save preferences</button>
       </form>
-      {!!book.observations?.length && <div className="taste-observations">
+      {!!observations.length && <div className="taste-observations">
         <h3>Learned from your cooks</h3>
-        {book.observations.map(observation => {
+        {observations.map(observation => {
           const cook = book.cooks?.find(item => item.id === observation.cookId);
           const recipe = book.recipes.find(item => item.id === cook?.recipeId);
           const editing = editingObservation?.id === observation.id ? editingObservation : null;
-          return <article className="cook-entry" key={observation.id}>
-            {editing ? <form className="journal-form" onSubmit={event => {
-              event.preventDefault();
-              void perform(async () => {
-                const saved = await request<Observation>("observations/" + observation.id, "PATCH",
-                  { expectedText: editing.expectedText, text: editing.text });
-                update({ observations: book.observations?.map(item => item.id === saved.id ? saved : item) });
-                setEditingObservation(null); setMessage("Observation saved.");
-              });
-            }}>
-              <label className="field">Observation<textarea required maxLength={400} rows={2} value={editing.text}
-                disabled={busy} onChange={event => setEditingObservation({ ...editing, text: event.target.value })} /></label>
-              <div className="inline-actions">
-                <button type="submit" className="button secondary" disabled={busy || !editing.text.trim()}>Save observation</button>
-                <button type="button" className="text-button" disabled={busy} onClick={() => setEditingObservation(null)}>Cancel</button>
-              </div>
-            </form> : <>
-              <p>{observation.text}</p>
-              <div className="inline-actions">
-                <button className="text-button" type="button" disabled={busy || !!editingObservation}
-                  onClick={() => setEditingObservation({ id: observation.id, expectedText: observation.text, text: observation.text })}>
-                  Edit observation
-                </button>
-                <button className="text-button" type="button" disabled={busy} onClick={() => void perform(async () => {
-                  await request("observations/" + observation.id, "DELETE");
-                  update({ observations: book.observations?.filter(item => item.id !== observation.id) });
-                  setMessage("Observation forgotten.");
-                })}>Forget observation</button>
-              </div>
-            </>}
-            {cook && <details>
+          const pending = observation.pending;
+          const canReview = !!cook && hasFeedback(cook);
+          const firstForCook = pending && book.pendingObservations?.find(item => item.cookId === cook?.id)?.id === observation.id;
+          const source = cook && <div className="note-source">
+            {recipe && <a href={"#edit/" + recipe.id + "/cook/" + cook.id}>{recipe.draft.title}</a>}
+            <p className="quiet"><CookDate day={cook.cookedOn} />{cook.rating && " · " + cook.rating + " of 5"}</p>
+            {cook.changes && <p><strong>Changes</strong> {cook.changes}</p>}
+            {cook.notes && <p>{cook.notes}</p>}
+          </div>;
+          return <article className={pending ? "cook-entry note-review" : "cook-entry"} key={observation.id} tabIndex={pending ? -1 : undefined}
+            id={firstForCook ? "review-" + observation.cookId : undefined}>
+            {pending && source}
+            <div>
+              {pending && <p className="quiet"><strong>Note paused</strong><br />{canReview
+                ? "The feedback changed. This note won’t guide suggestions until you review it."
+                : "Add feedback to this cook before using this note again."}</p>}
+              {editing ? <form className="journal-form" onSubmit={event => {
+                event.preventDefault();
+                void perform(async () => {
+                  const saved = await request<Observation>("observations/" + observation.id, "PATCH",
+                    { expectedText: editing.expectedText, text: editing.text, expectedCookRevision: editing.expectedCookRevision });
+                  update({
+                    observations: pending ? [...(book.observations ?? []), saved]
+                      : book.observations?.map(item => item.id === saved.id ? saved : item),
+                    pendingObservations: book.pendingObservations?.filter(item => item.id !== saved.id),
+                  });
+                  setEditingObservation(null); setMessage(pending ? "Note saved." : "Observation saved.");
+                });
+              }}>
+                <label className="field">Observation<textarea required maxLength={400} rows={2} value={editing.text}
+                  disabled={busy} onChange={event => setEditingObservation({ ...editing, text: event.target.value })} /></label>
+                <div className="inline-actions">
+                  <button type="submit" className="button secondary" disabled={busy || !editing.text.trim()}>{pending ? "Use this note" : "Save observation"}</button>
+                  <button type="button" className="text-button" disabled={busy} onClick={() => setEditingObservation(null)}>Cancel</button>
+                </div>
+              </form> : <>
+                <p>{observation.text}</p>
+                <div className="inline-actions">
+                  {(!pending || canReview) && <button className={pending ? "button secondary" : "text-button"} type="button" disabled={busy || !!editingObservation}
+                    onClick={() => setEditingObservation({ id: observation.id, expectedText: observation.text,
+                      text: observation.text, expectedCookRevision: cook?.revision })}>
+                    {pending ? "Review note" : "Edit observation"}
+                  </button>}
+                  <button className="text-button" type="button" disabled={busy} onClick={() => void perform(async () => {
+                    await request("observations/" + observation.id, "DELETE");
+                    update({
+                      observations: book.observations?.filter(item => item.id !== observation.id),
+                      pendingObservations: book.pendingObservations?.filter(item => item.id !== observation.id),
+                    });
+                    setMessage(pending ? "Note forgotten." : "Observation forgotten.");
+                  })}>{pending ? "Forget note" : "Forget observation"}</button>
+                </div>
+              </>}
+            </div>
+            {!pending && source && <details>
               <summary>View cook feedback</summary>
-              {recipe && <a href={"#edit/" + recipe.id} className="back">{recipe.draft.title}</a>}
-              {cook.cookedOn && <p><time dateTime={cook.cookedOn}>{cook.cookedOn}</time></p>}
-              {cook.rating && <p>{cook.rating} of 5</p>}
-              {cook.changes && <p><strong>Changes</strong> {cook.changes}</p>}
-              {cook.notes && <p>{cook.notes}</p>}
+              {source}
             </details>}
           </article>;
         })}

@@ -79,9 +79,9 @@ export default function AppearancePreview({ sheet, recipes, name, theme, dark, p
       </label> : <span className="proof-label">{recipe ? "Book preview" : "Sample recipe"}</span>}
     </div>
     <div key={recipe?.id ?? "sample"}>
-      <div className="proof-spread">
+      <div className="proof-spread" data-photo={photo ? "" : undefined}>
+        <h3 className="proof-title">{content.title}</h3>
         <div>
-          <h3 className="proof-title">{content.title}</h3>
           {description && <p className="proof-description">{description}</p>}
           {(content.duration || content.yield) && <p className="proof-facts">{[content.duration, content.yield].filter(Boolean).join(" · ")}</p>}
           {!content.ingredients.length && !content.method.length && <p className="proof-facts">Ingredients and steps haven’t been added yet.</p>}
@@ -92,7 +92,7 @@ export default function AppearancePreview({ sheet, recipes, name, theme, dark, p
           </>}
         </div>
         {photo && <figure className={"proof-figure" + (dishPhoto ? " dish" : "")}>
-          {original ? <a href={"/api/media/" + original.id} target="_blank" rel="noopener noreferrer" aria-label="Open original recipe card in a new tab">
+          {original ? <a href={"/api/media/" + original.id} target="_blank" rel="noopener noreferrer" aria-label="Open card in a new tab">
             <Photo photo={original} eager /><span>Open card ↗</span>
           </a> : <Photo photo={photo} eager />}
         </figure>}

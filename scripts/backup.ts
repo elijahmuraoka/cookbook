@@ -17,6 +17,7 @@ const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const { source: _source, ...readerFields } = contentSchema.shape;
 const readerSchema = z.strictObject(readerFields).refine(content =>
   contentSchema.safeParse({ ...content, source: blankDraft().source }).success);
+const savedObservations = z.array(observationSchema.extend({ id: idSchema }).strict()).optional();
 const cookbookSchema = z.strictObject({
   version: z.literal(1),
   started: z.boolean(),
@@ -41,7 +42,8 @@ const cookbookSchema = z.strictObject({
     editedAt: z.iso.datetime(),
   }).refine(cook => cookSchema.safeParse(cook).success)).optional(),
   taste: tasteSchema.strict().optional(),
-  observations: z.array(observationSchema.extend({ id: idSchema }).strict()).optional(),
+  observations: savedObservations,
+  pendingObservations: savedObservations,
 });
 const photoSchema = z.strictObject({ id: mediaId, bytes: z.number().int().positive().max(maxPhotoBytes), sha256 });
 const manifestSchema = z.strictObject({
@@ -55,13 +57,14 @@ type Photo = z.infer<typeof photoSchema>;
 type PortableBook = z.infer<typeof cookbookSchema>;
 
 function checkedBook(book: Book | PortableBook): PortableBook {
-  const { version, started, settings, recipes, cooks, taste, observations } = book;
-  const portable = cookbookSchema.parse({ version, started, settings, recipes, cooks, taste, observations });
+  const { version, started, settings, recipes, cooks, taste, observations, pendingObservations } = book;
+  const portable = cookbookSchema.parse({ version, started, settings, recipes, cooks, taste, observations, pendingObservations });
   const recipeById = new Map(portable.recipes.map(recipe => [recipe.id, recipe]));
   const cookById = new Map(portable.cooks?.map(cook => [cook.id, cook]));
-  const observationIds = new Set(portable.observations?.map(observation => observation.id));
+  const notes = [...(portable.observations ?? []), ...(portable.pendingObservations ?? [])];
+  const observationIds = new Set(notes.map(observation => observation.id));
   if (recipeById.size !== portable.recipes.length || cookById.size !== (portable.cooks?.length ?? 0) ||
-      observationIds.size !== (portable.observations?.length ?? 0)) {
+      observationIds.size !== notes.length) {
     throw new Error("The cookbook has duplicate record IDs.");
   }
   const verifyPrivatePhoto = (photo: Media) => {
@@ -90,7 +93,7 @@ function checkedBook(book: Book | PortableBook): PortableBook {
       throw new Error("A cook refers to a missing recipe or revision.");
     }
   }
-  if (portable.observations?.some(observation => !cookById.has(observation.cookId))) {
+  if (notes.some(observation => !cookById.has(observation.cookId))) {
     throw new Error("A taste observation refers to a missing cook.");
   }
   return portable;
