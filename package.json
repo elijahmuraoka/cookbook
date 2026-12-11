@@ -9,7 +9,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "bun test tests/unit.test.ts tests/backup.test.ts tests/guest-relay.test.ts",
+    "test": "bun test tests/unit.test.ts tests/backup.test.ts tests/guest-relay.test.ts tests/cookbook-client.test.ts",
     "test:browser": "playwright test"
   },
   "engines": {
