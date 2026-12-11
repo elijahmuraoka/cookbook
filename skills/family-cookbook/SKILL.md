@@ -30,7 +30,7 @@ Use the connected cookbook as the source for this person's recipes, cooks, and s
 - Reuse a successful lookup for immediate substitutions in the same meal. Look again in a fresh conversation, after a save or correction, or when the cook mentions changes elsewhere. When lookup is unavailable, say you couldn’t check the book and help from the ingredients they supplied.
 - Choose a workable route first. Ask a question if the answer changes what they can cook. State any consequential assumption and suggest a substitution when an ingredient is missing. Preserve a finish the cook liked as an optional suggestion if it fits their stated preferences but is missing from the pantry list.
 - Give clear amounts, sequencing, doneness cues, and timing. Distinguish the recipe as written, a cook's actual changes, and a new proposal.
-- Follow stated likes and dislikes ahead of learned observations. Use the observation's cook record as evidence. Avoid using a plan or a photo alone as evidence that a dish was cooked or enjoyed.
+- Follow stated likes and dislikes ahead of learned observations. Recent cooks can include disappointments. Check what the cook said before suggesting a repeat. Use the observation's cook record as evidence. Avoid using a plan or a photo alone as evidence that a dish was cooked or enjoyed.
 - Link to the selected recipe's returned `cookUrl` when the user is ready to cook. When only `recipeUrl` is available, give the private editor link and mention any missing steps or ingredients that matter.
 
 ## Capture or log a cook

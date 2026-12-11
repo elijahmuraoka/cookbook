@@ -57,6 +57,13 @@ function groupBy<T>(values: T[], key: (value: T) => string) {
   return groups;
 }
 
+// An edit to a dated cook must not make it look like a new attempt.
+// When a date is unknown, use the log timestamp only for ordering.
+function cookOrder(cook: Cook) {
+  const day = cook.cookedOn ?? cook.editedAt.slice(0, 10);
+  return day + " " + cook.editedAt;
+}
+
 function excerpt(text: string, length: number, terms: string[]) {
   if (text.length <= length) return text;
   let start = 0;
@@ -88,7 +95,7 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
         .sort((a, b) => b.score - a.score);
       const text = [cook.notes, cook.changes, ...observations.map(item => item.note.text)].join(" ");
       return { cook, observations, text, score: hits(text, terms) };
-    }).sort((a, b) => b.score - a.score || b.cook.editedAt.localeCompare(a.cook.editedAt));
+    }).sort((a, b) => b.score - a.score || cookOrder(b.cook).localeCompare(cookOrder(a.cook)));
 
     function score(content: Content) {
       if (!terms.length) return 0;
@@ -103,12 +110,23 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
     const published = recipe.published;
     const publishedScore = published ? score(published.content) : -1;
     const approved = published && publishedScore >= draftScore ? published : undefined;
-    const lastActivity = history.reduce((latest, row) => row.cook.editedAt > latest ? row.cook.editedAt : latest, recipe.editedAt);
-    return { recipe, approved, history, lastActivity, score: Math.max(draftScore, publishedScore) };
+    const latestCook = history.reduce((latest, { cook }) => {
+      const order = cookOrder(cook);
+      return order > latest ? order : latest;
+    }, "");
+    return { recipe, approved, history, latestCook, score: Math.max(draftScore, publishedScore) };
   }).filter(row => !search || row.score > 0)
-    .sort((a, b) => b.score - a.score || b.lastActivity.localeCompare(a.lastActivity) || a.recipe.id.localeCompare(b.recipe.id));
+    .sort((a, b) => b.score - a.score || b.latestCook.localeCompare(a.latestCook)
+      || b.recipe.editedAt.localeCompare(a.recipe.editedAt) || a.recipe.id.localeCompare(b.recipe.id));
 
-  const recipes = ranked.slice(0, 3).map(({ recipe, approved, history }, rank) => {
+  // For an open question, leave room for one new idea alongside recent cooks.
+  const shortlist = ranked.slice(0, 3);
+  if (!search && shortlist[2]?.latestCook) {
+    const idea = ranked.find(row => !row.latestCook);
+    if (idea) shortlist[2] = idea;
+  }
+
+  const recipes = shortlist.map(({ recipe, approved, history }, rank) => {
     const content = approved?.content ?? recipe.draft;
     // Most requests can use one read. Never mix an approved recipe with its newer draft
     // or copy private source material into the cooking instructions.

@@ -68,6 +68,42 @@ test("pantry lookup returns the matching edition, stated tastes and revision-lin
   expect(broad.omittedRecipes).toBeGreaterThan(400);
 });
 
+test("a batch of new ideas leaves room for past cooks without overriding a closer match", async () => {
+  const saved = ["Barley pilaf", "Lentil salad", "Herb rolls"].map(name => dish(crypto.randomUUID(), name));
+  const ideas = ["Barley soup", "Lemon cake", "Apple pie"].map((name, index) =>
+    ({ ...dish(crypto.randomUUID(), name), editedAt: `2026-09-0${index + 1}T12:00:00Z` }));
+  const cooks = saved.map((recipe, index) => ({
+    id: crypto.randomUUID(), recipeId: recipe.id, recipeRevision: 1,
+    cookedOn: [null, "2026-06-04", "2026-01-02"][index],
+    editedAt: index === 2 ? "2026-09-04T12:00:00Z" : "2026-06-05T12:00:00Z",
+    changes: "", notes: "Too much salt.", rating: 2,
+  }));
+  const book = { recipes: [...ideas, ...saved], taste, cooks, observations: [] };
+  const broad = JSON.parse((await context(book, [])).stdout);
+  expect(broad.recipes.map((r: { title: string }) => r.title)).toEqual(["Barley pilaf", "Lentil salad", "Apple pie"]);
+  expect(broad.recipes[0].cooks[0]).toMatchObject({ cookedOn: null, notes: "Too much salt.", rating: 2 });
+  expect(broad.omittedRecipes).toBe(3);
+  expect(JSON.parse((await context(book, ["barley"])).stdout).recipes[0].id).toBe(saved[0].id);
+  expect(JSON.parse((await context(book, ["barley", "soup"])).stdout).recipes[0].id).toBe(ideas[0].id);
+  const fresh = JSON.parse((await context({ ...book, cooks: [] }, [])).stdout);
+  expect(fresh.recipes[0].id).toBe(ideas[2].id);
+  const tried = JSON.parse((await context({ ...book, recipes: saved }, [])).stdout);
+  expect(tried.recipes[2].id).toBe(saved[2].id);
+});
+
+test("undated cooks on the same day retain their log order across dishes", async () => {
+  const morning = { ...dish(crypto.randomUUID(), "Oats"), editedAt: "2026-07-09T12:00:00Z" };
+  const evening = dish(crypto.randomUUID(), "Bean stew");
+  const recipes = [morning, evening];
+  const cooks = recipes.map((recipe, i) => ({
+    id: crypto.randomUUID(), recipeId: recipe.id, recipeRevision: 1, cookedOn: null,
+    editedAt: i ? "2026-06-05T18:00:00Z" : "2026-06-05T09:00:00Z", changes: "", notes: "", rating: null,
+  }));
+  const answer = JSON.parse((await context({ recipes, cooks, taste, observations: [] }, [])).stdout);
+  expect(answer.recipes[0].id).toBe(evening.id);
+  expect(answer.recipes[0].cooks[0].cookedOn).toBeNull();
+});
+
 test("context exits without emitting a shortlist for a denied or incompatible read", async () => {
   for (const [body, status] of [[{ error: "The cookbook token was revoked." }, 401], [{ ok: true }, 200]] as const) {
     const result = await context(body, ["citrus"], status);
