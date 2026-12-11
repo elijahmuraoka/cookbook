@@ -995,7 +995,8 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   const otherId = randomUUID();
   const titleOnlyId = randomUUID();
   const card = {
-    title: "Pear compote", summary: "", duration: "15 minutes", yield: "Serves 2",
+    title: "Pear Compote with Brown Butter, Toasted Hazelnuts, and a Lemon and Cardamom Syrup",
+    summary: "", duration: "15 minutes", yield: "Serves 2",
     ingredients: [ingredient], method: ["1. Dice the pears.", "2. Simmer until tender."],
     photos: [], cover: null, source: { credit: "", note: "", photo: original },
   };
@@ -1019,6 +1020,14 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   const originalPath = "/api/media/" + original.id;
   await expect(originalLink).toHaveAttribute("href", originalPath);
   await expect(originalLink.getByRole("img", { name: original.alt })).toBeVisible();
+  if (info.project.name === "desktop") {
+    const heading = await preview.getByRole("heading", { name: card.title, exact: true }).boundingBox();
+    const photo = await originalLink.getByRole("img").boundingBox();
+    expect(heading).not.toBeNull();
+    expect(photo).not.toBeNull();
+    expect(heading!.x + heading!.width).toBeGreaterThanOrEqual(photo!.x + photo!.width - 1);
+    expect(heading!.y + heading!.height).toBeLessThanOrEqual(photo!.y + 1);
+  }
   expect(await (await page.request.get(originalPath)).body()).toEqual(image);
   expect((await request.get(originalPath)).status()).toBe(401);
 

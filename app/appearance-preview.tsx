@@ -80,8 +80,8 @@ export default function AppearancePreview({ sheet, recipes, name, theme, dark, p
     </div>
     <div key={recipe?.id ?? "sample"}>
       <div className="proof-spread">
+        <h3 className="proof-title">{content.title}</h3>
         <div>
-          <h3 className="proof-title">{content.title}</h3>
           {description && <p className="proof-description">{description}</p>}
           {(content.duration || content.yield) && <p className="proof-facts">{[content.duration, content.yield].filter(Boolean).join(" · ")}</p>}
           {!content.ingredients.length && !content.method.length && <p className="proof-facts">Ingredients and steps haven’t been added yet.</p>}
