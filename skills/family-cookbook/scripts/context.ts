@@ -1,3 +1,5 @@
+import { textSearch } from "./search";
+
 // This skill is also installed on its own, without the web application's dependencies.
 type Photo = { id: string; alt: string };
 type Content = {
@@ -192,14 +194,7 @@ export function findPhotos(origin: URL, book: Book, args: string[]) {
   if (!Number.isSafeInteger(page * pageSize) || !Number.isInteger(page) || page < 1) {
     throw new Error("Choose a photo page starting at 1.");
   }
-  // Match fragments like the library does. Keep a date such as 2026-04-02 intact.
-  const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-  const query = normalize(args.slice(paging ? 2 : 0).join(" ")).trim();
-  const terms = [...new Set(query.split(/\s+/).filter(Boolean))];
-  function count(text: string) {
-    const normalized = normalize(text);
-    return terms.filter(term => normalized.includes(term)).length;
-  }
+  const { terms, count } = textSearch(args.slice(paging ? 2 : 0).join(" "));
   const byRecipe = groupBy(book.cooks, cook => cook.recipeId);
   const results = book.recipes.flatMap(recipe => {
     const { title, source, photos } = recipe.draft;

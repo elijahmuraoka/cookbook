@@ -205,6 +205,9 @@ test("photo lookup finds the right attachment without copying private notes or t
   expect(all.requests).toEqual(["GET /api/book"]);
   expect(JSON.parse(all.stdout).matchedPhotos).toBe(3);
   expect(all.stdout).not.toMatch(/private-|test-pairing|shallot/);
+  expect((await lookup("grandmother's", "card")).photos).toMatchObject([{ kind: "card" }]);
+  expect((await lookup("crust", "--json")).photos).toMatchObject([{ caption: photo.alt }]);
+  expect((await lookup("glazed", "notebook")).matchedPhotos).toBe(0);
   const scan = await lookup("della", "scan");
   expect(scan.photos).toMatchObject([{ kind: "card", caption: card.alt, title: item.draft.title }]);
   expect(new URL(scan.photos[0].recipeUrl).hash).toBe("#edit/" + item.id);

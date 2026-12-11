@@ -1,7 +1,10 @@
 import { basename } from "node:path";
 import { cookbookContext, findPhotos, privateUrl, recipeLinks } from "./context";
 
-const [command, ...args] = Bun.argv.slice(2);
+const [command, ...input] = Bun.argv.slice(2);
+// Read commands already emit JSON. Agents sometimes append the conventional flag.
+const args = command === "find-photos" || command === "context"
+  ? input.filter(arg => arg !== "--json") : input;
 const help = `Usage: bun cookbook.ts context [terms ...]
        bun cookbook.ts find-photos [--page N] [terms ...]
        bun cookbook.ts book
