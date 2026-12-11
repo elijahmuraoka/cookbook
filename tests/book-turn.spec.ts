@@ -79,6 +79,13 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
   if (!mark) throw new Error("The next-page fold has no dimensions.");
   const x = mark.x + mark.width / 2;
   const y = mark.y + mark.height / 2;
+  async function expectFace(side: "front" | "back") {
+    // A CSS backface alone can still paint mirrored text while a page is held in WebKit.
+    const other = side === "front" ? "back" : "front";
+    await expect(book.locator(".book-turn-" + side)).toBeVisible();
+    await expect(book.locator(".book-turn-" + other)).toBeHidden();
+  }
+
   const paperMark = () => page.locator('.book-turn-front [data-page-grip="next"] .grip-fold')
     .evaluate(element => { const r = element.getBoundingClientRect(); return r.left + r.width / 2; });
 
@@ -109,6 +116,7 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
     await expect(book).toHaveAttribute("data-turn", "next");
     const angle = () => book.evaluate(element => Math.abs(parseFloat(element.style.getPropertyValue("--turn-angle"))));
     const firstAngle = await angle();
+    await expectFace("front");
     expect(Math.abs(await paperMark() - (x - 55))).toBeLessThan(4);
     await page.mouse.move(x - 250, y, { steps: 5 });
     expect(await angle()).toBeGreaterThan(firstAngle);
@@ -118,7 +126,11 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
       await page.mouse.move(x - paper!.width * .78, y, { steps: 6 });
       await page.screenshot({ path: info.outputPath("page-back.png") });
     }
+    const paperWidth = (await page.locator(".book-area > .bound-reader .book-sheet").boundingBox())!.width;
+    await page.mouse.move(x - paperWidth * .7, y, { steps: 5 });
+    await expectFace("back");
     await page.mouse.move(x - 12, y, { steps: 5 });
+    await expectFace("front");
     await page.mouse.up();
     await expect(book).not.toHaveAttribute("data-turn", /.+/);
     await expect(page.getByRole("heading", { name: "Tomatoes with basil" })).toBeVisible();
@@ -158,6 +170,7 @@ test("page follows the gesture, cancels, and leaves normal reading available", a
     await touch("touchMove", x - 46, y);
     await expect(book).toHaveAttribute("data-turn", "next");
     expect(Math.abs(await paperMark() - (x - 46))).toBeLessThan(5);
+    await expectFace("front");
     await touch("touchMove", x - 158, y);
     if (process.env.COOKBOOK_TURN_EVIDENCE) {
       const { data } = await session.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });

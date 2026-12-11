@@ -55,6 +55,9 @@ function showTurn(book: HTMLDivElement, progress: number) {
   // A leaf's projected edge travels with the pointer instead of rotating at
   // a constant rate on screen. Clamp at the two flat positions.
   const angle = Math.acos(1 - 2 * fraction);
+  // WebKit can paint the mirrored destination through a clipped 3D leaf.
+  // Switch faces only when the paper is edge-on, including on a drag back.
+  book.toggleAttribute("data-turn-back", fraction > .5);
   book.style.setProperty("--turn-shade", Math.sin(angle).toFixed(3));
   book.style.setProperty("--turn-angle", (book.dataset.turn === "next" ? -angle : angle) + "rad");
 }
@@ -152,6 +155,7 @@ function BookPage({ book, id, checks, rememberChecks, go, mediaBase, share }: Bo
     animation.current = null;
     progress.current = 0;
     delete book.dataset.turn;
+    delete book.dataset.turnBack;
     delete book.dataset.single;
     front.current?.replaceChildren();
     setPreview(null);

@@ -1020,6 +1020,9 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
     await expect(preview.getByRole("img", { name: original.alt })).toBeVisible();
     const description = preview.getByText(sparseCard.summary, { exact: true });
     const title = await preview.getByRole("heading", { name: sparseCard.title, exact: true }).boundingBox();
+    const image = await preview.getByRole("img", { name: original.alt }).boundingBox();
+    expect(image!.y).toBeLessThanOrEqual(title!.y + 1);
+    expect(title!.x + title!.width).toBeLessThanOrEqual(image!.x);
     const body = await description.boundingBox();
     const spacing = await description.evaluate(el => parseFloat(getComputedStyle(el).marginTop));
     expect(body!.y - (title!.y + title!.height)).toBeCloseTo(spacing, 0);

@@ -155,6 +155,9 @@
   backface-visibility: hidden;
   background: var(--field);
 }
+.book-area:not([data-turn-back]) .book-turn-back,
+.book-area[data-turn-back] .book-turn-front { visibility: hidden; }
+
 .book-turn-front::after, .book-turn-back::after {
   content: "";
   position: absolute;
