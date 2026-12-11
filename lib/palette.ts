@@ -36,12 +36,13 @@ export function accentPalette(value: string, dark = false, secondary?: string) {
   if (!normalized) return undefined;
   const chosen = rgb(normalized);
   const surface = rgb(normalizeAccent(secondary ?? "") ?? normalized);
-  const paper = rgb(dark ? "#211d1c" : "#fbfaf9");
-  const ink = rgb(dark ? "#fdf9f5" : "#161412");
+  const paper = rgb(dark ? "#1e1d1a" : "#f4f4ee");
+  const field = rgb(dark ? "#282722" : "#fdfdf8");
+  const ink = rgb(dark ? "#f4f0e8" : "#222724");
   const panel = mix(paper, surface, dark ? 0.15 : 0.09);
   // Adjust towards ink until controls are readable on both paper and the tinted surface.
   let shade = chosen;
-  for (let weight = 1; Math.min(contrast(shade, panel), contrast(shade, paper)) < 5 && weight <= 20; weight += 1) {
+  for (let weight = 1; Math.min(contrast(shade, panel), contrast(shade, paper), contrast(shade, field)) < 5 && weight <= 20; weight += 1) {
     shade = mix(chosen, ink, weight / 20);
   }
   return { "--accent": hex(shade), "--strong": hex(mix(shade, ink, 0.22)), "--panel": hex(panel) };

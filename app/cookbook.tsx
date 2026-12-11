@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent } from "react";
 import { idSchema, missingForApproval, readerContent, type Display, type Published, type Theme } from "../lib/model";
 import { accentPalette, normalizeAccent } from "../lib/palette";
 import BookBrowser from "./book";
+import AppearancePreview from "./appearance-preview";
+import "./appearance-preview.css";
 import Editor from "./editor";
 import { CookingSettings, RecipeJournal } from "./journal";
 import ShareControls from "./share-controls";
 import { ApiError, Notice, PhotoSession, RecipeGrid, RecipeReader, request, useSystemDark, type BookView, type OwnerRecipe } from "./ui";
 
 const themes: { value: Theme; label: string }[] = [
-  { value: "terracotta", label: "Oxblood" },
-  { value: "olive", label: "Olive" },
+  { value: "terracotta", label: "Tomato" },
+  { value: "olive", label: "Garden green" },
   { value: "blueberry", label: "Ink blue" },
 ];
 
@@ -46,17 +48,19 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
 }) {
   const [name, setName] = useState(book.settings.name);
   const [theme, setTheme] = useState<Theme | "custom">(book.settings.accentColor ? "custom" : book.settings.theme);
-  const [accent, setAccent] = useState(book.settings.accentColor ?? "#753b43");
+  const [accent, setAccent] = useState(book.settings.accentColor ?? "#a33728");
   const [accentText, setAccentText] = useState(accent);
   const [secondary, setSecondary] = useState(book.settings.secondaryColor ?? "");
   const secondaryField = useRef<HTMLInputElement>(null);
   const accentField = useRef<HTMLInputElement>(null);
+  const previewSheet = useRef<HTMLElement>(null);
   const [display, setDisplay] = useState<Display>(book.settings.display ?? "system");
   const dark = display === "dark" || (display === "system" && systemDark);
   const custom = theme === "custom";
   const baseTheme = custom ? book.settings.theme : theme;
   const secondaryColor = normalizeAccent(secondary);
-  const palette = custom ? accentPalette(accent, dark, secondaryColor) : undefined;
+  const customPalette = accentPalette(accent, dark, secondaryColor);
+  const palette = custom ? customPalette : undefined;
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [appearanceError, setAppearanceError] = useState("");
@@ -72,6 +76,22 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     const normalized = normalizeAccent(value);
     if (normalized) setAccent(normalized);
     setAppearanceError(""); setMessage("");
+  }
+
+  // Browser tab navigation can focus controls hidden beneath the pinned phone preview.
+  function revealAppearanceControl(event: FocusEvent<HTMLFormElement>) {
+    const control = event.target;
+    const preview = previewSheet.current;
+    if (!preview?.hasAttribute("data-pin")) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== control) return;
+      const sheet = preview.getBoundingClientRect();
+      const field = (control.closest("label") ?? control).getBoundingClientRect();
+      const overlaps = sheet.left < field.right && sheet.right > field.left && sheet.top < field.bottom && sheet.bottom > field.top;
+      if (overlaps) {
+        window.scrollBy({ top: field.top - sheet.bottom - 10, behavior: "instant" });
+      }
+    });
   }
 
   async function save(event: FormEvent) {
@@ -121,11 +141,20 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
     finally { setBusy(false); }
   }
   return <main tabIndex={-1} className="shell workspace settings">
-    {book.started && <a className="back" href="#library">← My recipes</a>}
-    <div className="page-lead"><h1>{book.started ? "Cookbook settings" : "Set up your cookbook"}</h1></div>
+    <div className="page-lead"><h1>{book.started ? "Settings" : "Set up your cookbook"}</h1></div>
+    {book.started && <nav className="settings-jump" aria-label="Settings sections">
+      {[["appearance-title", "Appearance"], ["taste-title", "Cooking preferences"], ["cooking-pair-title", "Cooking agent"]].map(([id, label]) =>
+        <button type="button" key={id} className="text-button" onClick={() => {
+          const heading = document.getElementById(id);
+          heading?.focus({ preventScroll: true });
+          heading?.scrollIntoView({ block: "start" });
+        }}>{label}</button>)}
+    </nav>}
+    <section className="settings-appearance" aria-labelledby="appearance-title">
+    <h2 id="appearance-title" tabIndex={-1}>Appearance</h2>
     <div className="settings-layout">
-      <form onSubmit={save} className="appearance">
-        <label className="field">Cookbook name<input value={name} required disabled={busy} maxLength={64} onChange={e => setName(e.target.value)} /></label>
+      <form onSubmit={save} onFocus={revealAppearanceControl} className="appearance">
+        <label className="field">Cookbook name<input value={name} required disabled={busy} maxLength={64} onChange={e => { setName(e.target.value); setMessage(""); }} /></label>
         <fieldset disabled={busy}><legend>Display</legend>
           <div className="display-options">
             {(["system", "light", "dark"] as const).map(option => <label key={option}>
@@ -136,15 +165,15 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
           </div>
         </fieldset>
         <fieldset disabled={busy}><legend>Color theme</legend>
-          {themes.map(option => <label key={option.value} className="theme-row">
+          <div className="palette-options">{themes.map(option => <label key={option.value} className="theme-row">
             <input type="radio" name="theme" checked={theme === option.value} value={option.value} onChange={() => { setTheme(option.value); setAppearanceError(""); setMessage(""); }} />
-            <span>{option.label}</span><span className="swatches" data-theme={option.value} data-mode={dark ? "dark" : "light"} aria-hidden="true"><span /><span /><span /></span>
+            <span>{option.label}</span><span className="theme-swatch" data-theme={option.value} data-mode={dark ? "dark" : "light"} aria-hidden="true" />
           </label>)}
           <label className="theme-row">
             <input type="radio" name="theme" value="custom" checked={custom}
               onChange={() => { setTheme("custom"); setAppearanceError(""); setMessage(""); }} />
-            <span>Custom</span>
-          </label>
+            <span>Custom</span><span className="theme-swatch custom-swatch" aria-hidden="true" style={customPalette as CSSProperties} />
+          </label></div>
           {custom && <div className="accent-controls">
             <label className="field accent-picker">
               <span>Accent color</span>
@@ -177,11 +206,10 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
         <Notice>{message}</Notice>
         <Notice error>{appearanceError}</Notice>
       </form>
-      <div className="theme-preview" data-theme={baseTheme} data-mode={dark ? "dark" : "light"} style={palette as CSSProperties | undefined}>
-        <p className="quiet">Theme preview</p>
-        <strong>{name.trim() || "Your cookbook"}</strong>
-      </div>
+      <AppearancePreview sheet={previewSheet} recipes={book.recipes} name={name} theme={baseTheme} dark={dark} palette={palette as CSSProperties | undefined} />
     </div>
+    </section>
+    {book.started && <CookingSettings book={book} update={update} onExpired={onExpired} />}
     {book.started && <section className="agent-settings" aria-labelledby="agent-heading">
       <h2 id="agent-heading">Draft-only capture</h2>
       <p className="lede">Use a draft token for an agent that only needs to send recipes and original cards.</p>
@@ -203,7 +231,6 @@ function Settings({ book, update, onExpired, go, onSignOut, systemDark }: {
       <Notice>{copyStatus}</Notice>
     </section>}
     <Notice error>{error}</Notice>
-    {book.started && <CookingSettings book={book} update={update} onExpired={onExpired} />}
     {book.started && <div className="settings-signout"><button className="text-button" onClick={onSignOut}>Sign out</button></div>}
   </main>;
 }
@@ -295,7 +322,7 @@ export default function Cookbook() {
       if (bookRef.current) ++routeRead.current;
       const [view, id] = next.slice(1).split("/");
       const cached = bookRef.current?.recipes.find(recipe => recipe.id === id);
-      const missingRecipe = ["edit", "read", "preview", "book", "cook"].includes(view) && idSchema.safeParse(id).success
+      const missingRecipe = ["edit", "resume", "read", "preview", "book", "cook"].includes(view) && idSchema.safeParse(id).success
         && (!cached || (view === "read" && !cached.published));
       setRouteLoading(Boolean(bookRef.current && missingRecipe));
       if (bookRef.current && (missingRecipe || view === "library" || view === "reader" || (view === "book" && !id))) void refreshBook();
@@ -398,7 +425,7 @@ export default function Cookbook() {
   const readerKey = id + ":" + (view === "cook" ? selected?.revision : selected?.published?.revision);
   const unavailable = (view === "read" && !selected?.published)
     || (view === "book" && !!id && !selected?.published && !(selected?.draft.ingredients.length && selected.draft.method.length))
-    || (["edit", "preview", "cook"].includes(view) && !selected)
+    || (["edit", "resume", "preview", "cook"].includes(view) && !selected)
     || (view === "new" && !idSchema.safeParse(id).success);
 
   const approvedCount = book?.recipes.filter(recipe => recipe.published).length ?? 0;
@@ -407,6 +434,7 @@ export default function Cookbook() {
   const bookPalette = themeSettings?.accentColor
     ? accentPalette(themeSettings.accentColor, dark, themeSettings.secondaryColor) : undefined;
   const journal = book && selected && <RecipeJournal key={selected.id} recipeId={selected.id} cooks={book.cooks ?? []}
+    recipeRevision={view === "read" && selected.published ? selected.published.revision : selected.revision}
     onExpired={expiredSession} onDirty={value => { cookDirty.current = value; }}
     refreshCook={cook => updateBook(current => {
       const other = current.cooks?.find(item => item.id === cook.id);
@@ -434,7 +462,8 @@ export default function Cookbook() {
           <a className="wordmark" href="#library">{book.settings.name}</a>
           {book.started && <nav aria-label="Cookbook navigation">
             <a href="#library" aria-current={!readerActive && !settingsActive ? "page" : undefined}>My recipes</a>
-            <a href="#reader" aria-current={readerActive ? "page" : undefined}>Reader view</a>
+            <a href="#reader" aria-current={readerActive && view !== "book" ? "page" : undefined}>Reader view</a>
+            <a href="#book" aria-current={view === "book" ? "page" : undefined}>Book</a>
             <a href="#settings" aria-current={settingsActive ? "page" : undefined}>Settings</a>
           </nav>}
           {!book.started && <button type="button" className="text-button signout" onClick={signOut}>Sign out</button>}
@@ -450,7 +479,7 @@ export default function Cookbook() {
             <a className="back" href={view === "book" ? "#book" : readerActive ? "#reader" : "#library"}>
               ← {view === "book" ? "Book contents" : readerActive ? "Reader view" : "My recipes"}
             </a></main>
-          : view === "new" || (view === "edit" && selected) ? <Editor key={id} recipe={selected} id={id} onSaved={setSaved} journal={journal}
+          : view === "new" || ((view === "edit" || view === "resume") && selected) ? <Editor key={view + ":" + id} resume={view !== "edit"} recipe={selected} id={id} onSaved={setSaved} journal={journal}
               onDirty={value => { recipeDirty.current = value; }} onExpired={expiredSession} go={go} />
           : view === "preview" && selected ? <Preview key={selected.id + ":" + selected.revision} recipe={selected} onRefresh={setSaved}
               onApproved={published => setSaved({ ...selected, published })} onExpired={expiredSession} go={go} />

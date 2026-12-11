@@ -1,0 +1,87 @@
+.workspace.guided-editor {
+  max-width: 40rem;
+  padding-top: clamp(1rem, 4vw, 3rem);
+}
+
+.guide-heading {
+  margin: clamp(1.25rem, 5vh, 3.5rem) 0 1.75rem;
+}
+
+.guide-progress {
+  display: flex;
+  gap: .35rem;
+  margin-bottom: 1rem;
+}
+
+.guide-progress span {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.guide-progress span[data-filled="true"] { background: var(--accent); }
+
+.guide-position {
+  margin: 0 0 .75rem;
+  color: var(--muted);
+  font-size: .88rem;
+}
+
+.guide-heading h1 {
+  font-size: clamp(2.5rem, 5vw, 3.75rem);
+  text-wrap: balance;
+}
+
+.guide-heading .quiet { margin-top: .7rem; }
+.guided-editor .editor { display: block; }
+.guided-editor .field { margin-bottom: 1.25rem; }
+.guide-hint, .guided-editor .field .quiet {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: .9rem;
+}
+
+.guide-attachments { margin-bottom: 1.25rem; }
+.guide-attachments > summary {
+  min-height: 44px;
+  width: fit-content;
+  padding-block: .55rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.guide-attachments .editor-side { padding-top: .85rem; }
+.guided-editor .editor-footer { margin-top: .5rem; }
+.guided-editor .guide-save { margin-inline-start: auto; }
+
+@media (max-width: 35rem) {
+  .guided-editor .paired-fields { grid-template-columns: 1fr; gap: 0; }
+}
+
+.early-source { display: flex; align-items: center; gap: .8rem; margin: -.5rem 0 1rem; }
+.card-thumbnail { width: 3rem; height: 3rem; object-fit: contain; border-radius: .2rem; }
+
+.source-transcription { margin: 0 0 1rem; }
+.source-transcription img { max-height: 55vh; width: auto; max-width: 100%; border-radius: var(--radius); }
+
+.guided-editor :is(input, textarea, summary) { scroll-margin-block: 1rem 7rem; }
+@media (min-width: 62rem) {
+  .workspace.guided-editor:has(.source-transcription) {
+    --transcription-gap: clamp(2rem, 4vw, 3.5rem);
+    max-width: 70rem;
+  }
+  .guided-editor:has(.source-transcription) .guide-heading { max-width: 40rem; }
+  .guided-editor:has(.source-transcription) .editor-footer {
+    width: calc((100% - var(--transcription-gap)) / 2);
+    margin-inline-start: auto;
+  }
+  .editor-main:has(> .source-transcription) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    column-gap: var(--transcription-gap);
+  }
+  .source-transcription { grid-column: 1; grid-row: 1 / span 2; position: sticky; top: 1rem; }
+  .source-transcription ~ .field { grid-column: 2; }
+}

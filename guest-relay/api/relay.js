@@ -1,3 +1,5 @@
+import { getVercelOidcTokenSync } from "@vercel/oidc";
+
 const tokenShape = /^[\w-]{32}$/;
 const dishPhoto = /^(?:dish-)?[\da-f]{64}\.(?:jpe?g|png|webp|avif)$/;
 const assetSegment = /^[\w][\w.~-]*$/;
@@ -27,15 +29,19 @@ export default async function relay(request, response) {
   const path = upstreamPath(request.query ?? {});
   if (!path) return response.status(404).end();
 
-  const secret = process.env.COOKBOOK_RELAY_AUTOMATION_SECRET;
   try {
     const origin = new URL(process.env.COOKBOOK_PRIVATE_ORIGIN ?? "");
-    if (!secret || origin.protocol !== "https:" || origin.username || origin.password ||
+    if (origin.protocol !== "https:" || origin.username || origin.password ||
       origin.pathname !== "/" || origin.search || origin.hash) return response.status(503).end();
+    const automationSecret = process.env.COOKBOOK_RELAY_AUTOMATION_SECRET;
+    const credentialHeader = automationSecret ? "x-vercel-protection-bypass" : "x-vercel-trusted-oidc-idp-token";
+    let credential;
+    try { credential = automationSecret || getVercelOidcTokenSync(); }
+    catch { return response.status(503).end(); }
     // The destination is configured by the owner. Send only the relay's upstream
     // credential and ignore all inbound cookies, headers and origin redirects.
     const upstream = await fetch(new URL(path, origin), {
-      headers: { "x-vercel-protection-bypass": secret },
+      headers: { [credentialHeader]: credential },
       redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10_000),
     });
     if (upstream.status === 404 || upstream.status === 410) return response.status(404).end();

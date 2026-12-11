@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import sharp from "sharp";
 import { newSession, validSession } from "../lib/auth";
+import { saveCook } from "../lib/journal";
 import { reconcileDraft } from "../lib/reconcile";
 import { preparePhoto } from "../lib/media";
 import { activeShare, createShare, guestCanReadPhoto, shareByToken } from "../lib/sharing";
@@ -42,6 +43,20 @@ describe("owner revisions", () => {
     saveDraft(book, id, 0, draft);
     expect(saveDraft(book, id, 0, draft).revision).toBe(1);
     expect(book.recipes).toHaveLength(1);
+  });
+
+  test("keeps chef notes across older edits and freezes them in the approved edition", () => {
+    const book = emptyBook();
+    const original = sample();
+    const withNotes = { ...original, chefNotes: "Reserve a little pasta water." };
+    expect(saveDraft(book, id, 0, withNotes).revision).toBe(1);
+    const approved = approve(book, id, 1);
+    expect(approved.content.chefNotes).toBe(withNotes.chefNotes);
+    expect(approved.content).not.toHaveProperty("source");
+    const olderPayload = { ...original, title: "Weeknight ragù" };
+    expect(saveDraft(book, id, 1, olderPayload).draft.chefNotes).toBe(withNotes.chefNotes);
+    expect(saveDraft(book, id, 2, { ...olderPayload, chefNotes: "" }).draft.chefNotes).toBeUndefined();
+    expect(book.recipes[0].published?.content.chefNotes).toBe(withNotes.chefNotes);
   });
 
   test("preserves the approved revision when reopening a preview without editing", () => {
@@ -134,4 +149,25 @@ test("guest snapshots retain only approved reader content and expire", () => {
   expect(activeShare(book, id, now)?.recipes[0].published.content.title).toBe("Sunday ragù");
   expect(createShare(book, id, now).token).toBe(shared.token);
   expect(shareByToken(book, shared.token, shared.expiresAt)).toBeUndefined();
+});
+
+test("cook history records the viewed recipe revision and preserves it through retries and edits", () => {
+  const book = emptyBook();
+  saveDraft(book, id, 0, sample());
+  const approved = approve(book, id, 1);
+  const draft = saveDraft(book, id, 1, { ...sample(), title: "Second version" });
+  const content = { recipeId: id, cookedOn: null, changes: "", notes: "First cook", rating: null, photos: [] };
+  const cookId = crypto.randomUUID();
+  expect(saveCook(book, cookId, 0, content, approved.revision).recipeRevision).toBe(1);
+  expect(saveCook(book, crypto.randomUUID(), 0, content, draft.revision).recipeRevision).toBe(2);
+  expect(saveCook(book, crypto.randomUUID(), 0, content).recipeRevision).toBe(2);
+
+  approve(book, id, 2);
+  expect(saveCook(book, cookId, 0, content, 1).revision).toBe(1);
+  expect(() => saveCook(book, cookId, 0, content, 2)).toThrow("another recipe revision");
+  const updated = { ...content, notes: "Added more lemon" };
+  expect(saveCook(book, cookId, 1, updated).recipeRevision).toBe(1);
+  expect(saveCook(book, cookId, 1, updated, 1).revision).toBe(2);
+  expect(() => saveCook(book, cookId, 1, content, 1)).toThrow("This cook changed");
+  expect(() => saveCook(book, crypto.randomUUID(), 0, content, 3)).toThrow("recipe revision");
 });

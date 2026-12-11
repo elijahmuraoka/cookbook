@@ -5,10 +5,10 @@ Run the bundled client with Bun and secrets supplied by the runtime. A protected
 | Request | Client command | Input or result |
 | --- | --- | --- |
 | Read my book | `book` | Recipes with drafts and approved versions, private editor and cooking links, cooks, explicit taste profile, observations with a supporting cook ID |
-| Save a draft from a conversation or card | `capture recipe.json [original-card]` | Stable UUID `requestId`, title, optional summary, duration, yield, ingredients, method, credit, and reviewNote |
+| Save a draft from a conversation or card | `capture recipe.json [original-card]` | Stable UUID `requestId`, title, optional summary, duration, yield, ingredients, method, chefNotes, credit, and reviewNote |
 | Upload a finished or process photo | `photo file` | Media object. Preserve its `id` and private `original`, and add a useful `alt` caption. |
 | Update a draft | `recipe UUID update.json` | `{ expectedRevision, content }`. Copy the current draft and change only the intended fields. |
-| Record or update a cook | `cook UUID cook.json` | `{ expectedRevision, content: { recipeId, cookedOn, changes, notes, rating, photos } }`. Use revision 0 for a new cook and ISO date or null. Rating is 1–5 or null. |
+| Record or update a cook | `cook UUID cook.json` | `{ expectedRevision, recipeRevision, content: { recipeId, cookedOn, changes, notes, rating, photos } }`. Set `expectedRevision` to 0 for a new cook. Pass the recipe revision used (approved `published.revision` or draft `revision`). Omitting it defaults to the latest draft on creation and preserves the original on edits. Use an ISO date or null. Rating is 1–5 or null. |
 | Remember feedback | `observation UUID observation.json` | `{ cookId, text }`. Use an existing cook with confirmed feedback. |
 
 Use `bun --no-env-file scripts/cookbook.ts` from the installed skill root. These commands call the same private app the owner sees. A book entry has a `recipeUrl` for editing. Its `cookUrl` opens the approved edition or a draft with both ingredients and method. Sparse drafts provide the editor link. A saved cook also returns a `cookUrl` for the private view with its history. All links require owner access.

@@ -19,11 +19,12 @@ function errorMessage(error: unknown, onExpired: () => void) {
   return error instanceof Error ? error.message : "Try again.";
 }
 
-function CookForm({ recipeId, cook, save, refreshCook, close, onDirty, onExpired }: {
-  recipeId: string; cook: Cook | null; save: (cook: Cook) => void; close: () => void;
+function CookForm({ recipeId, recipeRevision, cook, save, refreshCook, close, onDirty, onExpired }: {
+  recipeId: string; recipeRevision: number; cook: Cook | null; save: (cook: Cook) => void; close: () => void;
   refreshCook: (cook: Cook) => void; onDirty: (dirty: boolean) => void; onExpired: () => void;
 }) {
   const [id] = useState(() => cook?.id ?? crypto.randomUUID());
+  const [cookedRevision] = useState(cook?.recipeRevision ?? recipeRevision);
   const [content, setContent] = useState<CookInput>(cook ?? {
     recipeId, cookedOn: today(), changes: "", notes: "", rating: null, photos: [],
   });
@@ -102,7 +103,7 @@ function CookForm({ recipeId, cook, save, refreshCook, close, onDirty, onExpired
     saving.current = true;
     setBusy("save"); setError(""); setMessage("");
     function put(expectedRevision: number, content: CookInput) {
-      return request<Cook>("cooks/" + id, "PUT", { expectedRevision, content });
+      return request<Cook>("cooks/" + id, "PUT", { expectedRevision, recipeRevision: cookedRevision, content });
     }
     try {
       const base = original.current;
@@ -118,7 +119,7 @@ function CookForm({ recipeId, cook, save, refreshCook, close, onDirty, onExpired
         if (!compareTo || fault.status !== 409) throw fault;
         const latest = (await request<BookView>("book")).cooks?.find(item => item.id === id);
         if (!mounted.current) return;
-        if (!latest || latest.recipeId !== recipeId || latest.revision <= (base?.revision ?? 0)) throw fault;
+        if (!latest || latest.recipeId !== recipeId || latest.recipeRevision !== cookedRevision || latest.revision <= (base?.revision ?? 0)) throw fault;
         refreshCook(latest);
         const merged = reconcileCook(compareTo, content, latest);
         if (merged.conflicts.length) {
@@ -202,8 +203,8 @@ function CookForm({ recipeId, cook, save, refreshCook, close, onDirty, onExpired
   </form>;
 }
 
-export function RecipeJournal({ recipeId, cooks, refreshCook, onDirty, onExpired }: {
-  recipeId: string; cooks: Cook[]; refreshCook: (cook: Cook) => void;
+export function RecipeJournal({ recipeId, recipeRevision, cooks, refreshCook, onDirty, onExpired }: {
+  recipeId: string; recipeRevision: number; cooks: Cook[]; refreshCook: (cook: Cook) => void;
   onDirty: (dirty: boolean) => void; onExpired: () => void;
 }) {
   const [editing, setEditing] = useState<Cook | null | undefined>(undefined);
@@ -213,7 +214,7 @@ export function RecipeJournal({ recipeId, cooks, refreshCook, onDirty, onExpired
     <div className="reading-head"><h2>Cook history</h2>
       {editing === undefined && <button type="button" className="text-button" onClick={() => setEditing(null)}>Log a cook</button>}
     </div>
-    {editing !== undefined && <CookForm key={editing?.id ?? "new"} recipeId={recipeId} cook={editing} close={() => setEditing(undefined)}
+    {editing !== undefined && <CookForm key={editing?.id ?? "new"} recipeId={recipeId} recipeRevision={recipeRevision} cook={editing} close={() => setEditing(undefined)}
       onExpired={onExpired} onDirty={onDirty} refreshCook={refreshCook}
       save={cook => { refreshCook(cook); setEditing(undefined); }} />}
     {rows.map(cook => <article className="cook-entry" key={cook.id}>
@@ -254,7 +255,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
 
   return <>
     <section className="agent-settings" aria-labelledby="taste-title">
-      <h2 id="taste-title">Cooking preferences</h2>
+      <h2 id="taste-title" tabIndex={-1}>Cooking preferences</h2>
       <form className="journal-form" onSubmit={event => {
         event.preventDefault();
         void perform(async () => {
@@ -317,7 +318,7 @@ export function CookingSettings({ book, update, onExpired }: { book: BookView; u
       </div>}
     </section>
     <section className="agent-settings" aria-labelledby="cooking-pair-title">
-      <h2 id="cooking-pair-title">Cooking agent</h2>
+      <h2 id="cooking-pair-title" tabIndex={-1}>Cooking agent</h2>
       <p className="lede">Connect a trusted agent to read recipes and save drafts, cook photos, and feedback.</p>
       <div className="inline-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={() => void perform(async () => {

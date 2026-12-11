@@ -150,7 +150,8 @@ async function storagePhoto(id: string) {
 }
 
 export async function exportBackup(directory: string) {
-  const { book } = await readBook();
+  const { book, etag } = await readBook();
+  if (etag === null) throw new Error("No saved cookbook was found in the selected source. Check the storage location before exporting.");
   const portable = checkedBook(book);
   await mkdir(directory, { mode: 0o700 });
   await mkdir(join(directory, "media"), { mode: 0o700 });
@@ -178,6 +179,12 @@ export async function restoreBackup(directory: string) {
   }
   for (const photo of manifest.photos) await readArchivePhoto(directory, photo);
 
+  // Restore explicitly initializes a new destination after the archive is verified.
+  if (process.env.VERCEL !== "1" && process.env.COOKBOOK_DATA_DIR) {
+    await mkdir(process.env.COOKBOOK_DATA_DIR, { mode: 0o700 }).catch(error => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
   const target = await readBook();
   if (target.etag !== null && !isDeepStrictEqual(checkedBook(target.book), portable)) {
     throw new Error("Restore needs a fresh cookbook store. The current collection was left in place.");

@@ -113,7 +113,7 @@ function RecipeTile({ entry: { recipe, content, photo }, reader, eager = false }
 }) {
   const state = recipe.published ? recipe.published.revision === recipe.revision ? "Approved" : "Private edits" : "Draft";
   return <article className={"recipe-tile" + (photo ? " with-photo" : "")}>
-    <a href={(reader ? "#read/" : "#edit/") + recipe.id} aria-label={content.title}>
+    <a href={(reader ? "#read/" : "#resume/") + recipe.id} aria-label={content.title}>
       {photo && <Photo className="tile-photo" photo={photo} eager={eager} decorative />}
       <div className="tile-text">
         <h2>{content.title}</h2>
@@ -162,7 +162,7 @@ function PhotoResults({ photos, reader }: { photos: PhotoMatch[]; reader: boolea
         <div className="photo-preview-links">
           <a className="back" href={"/api/media/" + (reader ? selected.media.id : selected.media.original ?? selected.media.id)}
             target="_blank" rel="noopener noreferrer" aria-label="Open full-size photo in a new tab">Open full-size photo ↗</a>
-          <a className="back" href={(reader ? "#read/" : "#edit/") + selected.recipeId} onClick={() => dialog.current?.close()}>Open recipe →</a>
+          <a className="back" href={(reader ? "#read/" : "#resume/") + selected.recipeId} onClick={() => dialog.current?.close()}>Open recipe →</a>
         </div>
       </>}
     </dialog>
@@ -207,7 +207,7 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
     }
   }
   const filtered = entries.filter(({ recipe, content }) => matchesRecipe(search,
-    content.title, content.summary, content.ingredients, content.method, content.photos.map(photo => photo.alt),
+    content.title, content.summary, content.chefNotes ?? "", content.ingredients, content.method, content.photos.map(photo => photo.alt),
     reader ? [] : [recipe.draft.source.credit, recipe.draft.source.photo?.alt ?? ""],
     reader ? [] : recipe.draft.source.references?.map(photo => photo.alt) ?? [],
     recipeCooks.get(recipe.id)?.flatMap(cook => [cook.changes, cook.notes, ...cook.photos.map(photo => photo.alt)]) ?? []));
@@ -263,23 +263,113 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
   </main>;
 }
 
-export function RecipeReader({ content, backHref, backLabel, preview = false, approval, actionHref, actionLabel = "Edit recipe", savedChecks, onChecked, pageTurns, mediaBase, share, journal }: {
-  content: ReaderContent; backHref?: string; backLabel?: string; preview?: boolean;
+export function splitDescription(summary: string) {
+  const sentences = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(summary)];
+  const firstEnd = sentences[1]?.index ?? summary.length;
+  const secondEnd = sentences[2]?.index ?? summary.length;
+  const preferredLength = 180;
+  const end = secondEnd <= preferredLength ? secondEnd : firstEnd;
+  if (end <= preferredLength) return [summary.slice(0, end).trim(), summary.slice(end).trim()];
+
+  // Imported descriptions can have an entire paragraph in one sentence.
+  // Keep the full wording available when a shorter excerpt is necessary.
+  const excerpt = summary.slice(0, preferredLength).replace(/\s+\S*$/, "").trim();
+  return [excerpt + "…", summary];
+}
+
+export function recipeSteps(lines: string[]) {
+  const steps: { instruction: string; details: string[] }[] = [];
+  const numberPrefix = /^(\d+)[.)]\s+/;
+  const bulletPrefix = /^[-*•]\s+(.+)/s;
+  // A paste can start with bulleted preparation, then switch to a numbered method.
+  // Unmarked lines in the bulleted opening continue its preceding instruction.
+  let methodStart = 0;
+  if (bulletPrefix.test(lines[0] ?? "")) {
+    while (methodStart < lines.length && !numberPrefix.test(lines[methodStart])) {
+      const line = lines[methodStart++];
+      const bullet = line.match(bulletPrefix);
+      if (bullet) steps.push({ instruction: bullet[1], details: [] });
+      else steps[steps.length - 1].instruction += " " + line;
+    }
+  }
+
+  const numbers = lines.flatMap(line => {
+    const match = line.match(numberPrefix);
+    return match ? [Number(match[1])] : [];
+  });
+  const numbered = lines[methodStart]?.match(numberPrefix)?.[1] === "1"
+    && numbers.length > 1 && numbers.every((number, index) => number === index + 1);
+
+  for (let index = methodStart; index < lines.length; index++) {
+    const line = lines[index];
+    const prefix = line.match(numberPrefix);
+    const instruction = prefix ? line.slice(prefix[0].length) : line;
+    const bullet = line.match(bulletPrefix);
+    const previous = steps.at(-1);
+    // In a numbered import, a labeled main step can have unmarked detail
+    // lines. Plain mixed-format instructions remain separate cooking steps.
+    if (previous && (bullet || (numbered && !prefix && previous.instruction.includes(":")))) {
+      previous.details.push(bullet?.[1] ?? line);
+      continue;
+    }
+    const step = { instruction: bullet?.[1] ?? instruction, details: [] as string[] };
+    steps.push(step);
+
+    // Older imports split prep lists across plain lines. Group a short
+    // run of single-action prep instructions after an explicit lead-in.
+    if (!numbered && /\b(?:prep|prepare)(?: (?:the )?(?:veg|vegetables))?:$/i.test(instruction)) {
+      const details: string[] = [];
+      for (const line of lines.slice(index + 1, index + 6)) {
+        if (!/^(?:dice|mince|chop|slice|peel|trim|grate|shred)\b[^:;.!?]{1,45}\.?$/i.test(line)
+          || /\b(?:then|until|while|and)\b/i.test(line)) break;
+        details.push(line);
+      }
+      if (details.length >= 2) {
+        step.details = details;
+        index += details.length;
+      }
+    }
+  }
+  return steps;
+}
+
+export function RecipeReader({ content, backHref, backLabel, preview = false, approval, actionHref, actionLabel = "Edit recipe", privateDraft, inertPaper = false, savedChecks, onChecked, pageTurns, pageHandles, mediaBase, share, journal }: {
+  content: ReaderContent; backHref?: string; backLabel?: string; preview?: boolean; privateDraft?: boolean; inertPaper?: boolean;
   approval?: React.ReactNode; actionHref?: string; actionLabel?: string; savedChecks?: number[];
-  pageTurns?: React.ReactNode; share?: React.ReactNode; mediaBase?: string; journal?: React.ReactNode;
+  pageTurns?: React.ReactNode; pageHandles?: React.ReactNode; share?: React.ReactNode; mediaBase?: string; journal?: React.ReactNode;
   onChecked?: (checked: number[]) => void;
 }) {
   const [checks, setChecks] = useState<number[]>([]);
+  const [activeSection, setActiveSection] = useState<string | null>(null);
+  const methodSection = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (inertPaper || !methodSection.current) return;
+    const method = methodSection.current;
+    const phone = matchMedia("(max-width: 760px)");
+    const observer = new IntersectionObserver(([entry]) => {
+      if (phone.matches) setActiveSection(entry.isIntersecting || entry.boundingClientRect.top < 48 ? "method" : "ingredients");
+    }, { rootMargin: "-48px 0px -65% 0px" });
+    function syncLayout() {
+      observer.disconnect();
+      if (phone.matches) observer.observe(method);
+      else setActiveSection(null);
+    }
+    syncLayout();
+    phone.addEventListener("change", syncLayout);
+    return () => { observer.disconnect(); phone.removeEventListener("change", syncLayout); };
+  }, [inertPaper]);
   const checked = savedChecks ?? checks;
   const cover = coverOf(content);
   const otherPhotos = content.photos.filter(photo => photo.id !== cover?.id);
+  const [description, background] = splitDescription(content.summary);
 
   function changeChecks(next: number[]) {
     if (onChecked) onChecked(next);
     else setChecks(next);
   }
 
-  return <main tabIndex={-1} className={"reader shell" + (pageTurns ? " bound-reader" : "")}>
+  const Container = inertPaper ? "div" : "main";
+  return <Container tabIndex={inertPaper ? undefined : -1} inert={inertPaper || undefined} aria-hidden={inertPaper || undefined} className={"reader shell" + (pageTurns ? " bound-reader" : "")}>
     {(backHref || actionHref) && <div className="recipe-links">
       {backHref && <a className="back" href={backHref}>← {backLabel}</a>}
       {actionHref && <a className="back" href={actionHref}>{actionLabel}</a>}
@@ -287,27 +377,30 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
     {share}
     {preview && <section className="preview-banner" aria-label="Reader preview">{approval}</section>}
     <div className={pageTurns ? "book-sheet" : undefined}>
+    {pageHandles}
     <header className={"recipe-spread" + (cover ? " with-cover" : "")}>
       <div className="recipe-intro">
+        {privateDraft && <p className="private-draft">Private draft</p>}
         <h1>{content.title}</h1>
         {(content.duration || content.yield) && <dl className="facts">
           {content.duration && <div><dt>Time</dt><dd>{content.duration}</dd></div>}
           {content.yield && <div><dt>Yield</dt><dd>{content.yield}</dd></div>}
         </dl>}
-        {content.summary && <p className="reader-lede">{content.summary}</p>}
+        {description && <p className="reader-lede">{description}</p>}
       </div>
       {cover && <Photo className="reader-hero" photo={cover} mediaBase={mediaBase} eager />}
     </header>
     <nav className="reader-nav" aria-label="Recipe sections">
-      {["ingredients", "method"].map(section => <button type="button" className="text-button" key={section} onClick={() => {
+      {["ingredients", "method"].map(section => <button type="button" className="text-button" key={section} aria-current={activeSection === section ? "location" : undefined} onClick={() => {
+        if (matchMedia("(max-width: 760px)").matches) setActiveSection(section);
         const target = document.getElementById(section);
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: "start" });
       }}>{section === "ingredients" ? "Ingredients" : "Method"}</button>)}
     </nav>
     <div className="cooking">
-      <section id="ingredients" tabIndex={-1} aria-labelledby="ingredients-heading">
-        <div className="reading-head"><h2 id="ingredients-heading">Ingredients</h2>
+      <section id={inertPaper ? undefined : "ingredients"} tabIndex={-1} aria-labelledby={inertPaper ? undefined : "ingredients-heading"}>
+        <div className="reading-head"><h2 id={inertPaper ? undefined : "ingredients-heading"}>Ingredients</h2>
           {checked.length > 0 && <button type="button" className="text-button" onClick={() => changeChecks([])}>Clear checks</button>}</div>
         {content.ingredients.length ? <ul className="ingredients" role="list">
           {content.ingredients.map((line, index) => <li key={index}><label>
@@ -316,11 +409,18 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
             <span>{line}</span></label></li>)}
         </ul> : <p className="quiet">No ingredients added.</p>}
       </section>
-      <section id="method" tabIndex={-1} aria-labelledby="method-heading">
-        <h2 id="method-heading">Method</h2>
-        {content.method.length ? <ol className="method" role="list">{content.method.map((line, index) =>
-          <li key={index}><span aria-hidden="true">{index + 1}</span><p>{line}</p></li>)}</ol>
-          : <p className="quiet">No steps added.</p>}
+      <section ref={methodSection} id={inertPaper ? undefined : "method"} tabIndex={-1} aria-labelledby={inertPaper ? undefined : "method-heading"}>
+        <h2 id={inertPaper ? undefined : "method-heading"}>Method</h2>
+        {content.method.length ? <ol className="method">{recipeSteps(content.method).map(({ instruction, details }, index) =>
+          <li key={index}>{instruction}
+            {!!details.length && <ul>{details.map((detail, subIndex) => <li key={subIndex}>{detail}</li>)}</ul>}
+          </li>)}</ol> : <p className="quiet">No steps added.</p>}
+        {content.chefNotes && <aside className="chef-notes" aria-label="Chef notes">
+          <h3>Chef notes</h3><p>{content.chefNotes}</p>
+        </aside>}
+        {background && (background.length <= 120
+          ? <p className="recipe-background">{background}</p>
+          : <details className="recipe-background"><summary>More about this recipe</summary><p>{background}</p></details>)}
       </section>
     </div>
     {otherPhotos.length > 0 && <section className="reader-gallery"><h2>Photos</h2>
@@ -329,5 +429,5 @@ export function RecipeReader({ content, backHref, backLabel, preview = false, ap
     </div>
     {pageTurns}
     {journal}
-  </main>;
+  </Container>;
 }

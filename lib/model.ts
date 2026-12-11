@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { Cook, Observation, Taste } from "./journal";
 
-const line = z.string().trim().max(500);
+export const maxLineLength = 500;
+export const maxRecipeLines = 100;
+const line = z.string().trim().max(maxLineLength);
+const recipeLines = z.array(line.min(1)).max(maxRecipeLines);
 export const maxUploadBytes = 3_800_000;
 export const idSchema = z.uuid();
 export const themeSchema = z.enum(["terracotta", "olive", "blueberry"]);
@@ -19,11 +22,12 @@ export const contentSchema = z.object({
   summary: z.string().trim().max(1200),
   duration: z.string().trim().max(70),
   yield: z.string().trim().max(70),
-  ingredients: z.array(line.min(1)).max(100),
-  method: z.array(line.min(1)).max(100),
+  ingredients: recipeLines,
+  method: recipeLines,
   photos: z.array(mediaSchema).max(8),
   cover: mediaId.nullable(),
   source: sourceSchema,
+  chefNotes: z.string().trim().max(1500).optional(),
 }).superRefine((content, context) => {
   const ids = content.photos.map(photo => photo.id);
   if (new Set(ids).size !== ids.length) {
@@ -53,10 +57,11 @@ export const captureSchema = z.object({
   summary: z.string().trim().max(1200).default(""),
   duration: z.string().trim().max(70).default(""),
   yield: z.string().trim().max(70).default(""),
-  ingredients: z.array(line.min(1)).max(100).default([]),
-  method: z.array(line.min(1)).max(100).default([]),
+  ingredients: recipeLines.default([]),
+  method: recipeLines.default([]),
   credit: line.default(""),
   reviewNote: z.string().trim().max(1500).default(""),
+  chefNotes: z.string().trim().max(1500).optional(),
 });
 
 export type Theme = z.infer<typeof themeSchema>;
@@ -102,8 +107,9 @@ export function blankDraft(): Draft {
 }
 
 export function readerContent(draft: ReaderContent): ReaderContent {
-  const { title, summary, duration, yield: servings, ingredients, method, photos, cover } = draft;
-  return { title, summary, duration, yield: servings, ingredients, method, photos: photos.map(({ id, alt }) => ({ id, alt })), cover };
+  const { title, summary, duration, yield: servings, ingredients, method, photos, cover, chefNotes } = draft;
+  return { title, summary, duration, yield: servings, ingredients, method, photos: photos.map(({ id, alt }) => ({ id, alt })), cover,
+    ...(chefNotes ? { chefNotes } : {}) };
 }
 
 export function requireMediaRole(id: string, role: "dish" | "source", previouslyAttached: string[]): void {
@@ -134,13 +140,16 @@ export class RequestError extends Error {
 export function saveDraft(book: Book, id: string, expected: number, content: Draft): Recipe {
   const existing = book.recipes.find(item => item.id === id);
   const revision = existing?.revision ?? 0;
+  const { chefNotes, ...fields } = content;
+  const notes = chefNotes ?? existing?.draft.chefNotes;
+  const draft = notes ? { ...fields, chefNotes: notes } : fields;
   if (existing && (revision === expected || revision === expected + 1)
-    && JSON.stringify(existing.draft) === JSON.stringify(content)) return existing;
+    && JSON.stringify(existing.draft) === JSON.stringify(draft)) return existing;
   if (revision !== expected) {
     throw new RequestError(409, "A newer draft is saved. Your changes are still here. Review the saved version before trying again.");
   }
   if (!existing && book.recipes.length >= 500) throw new RequestError(409, "This cookbook has reached its 500-recipe limit.");
-  const saved = { ...existing, id, draft: content, revision: revision + 1, editedAt: new Date().toISOString() };
+  const saved = { ...existing, id, draft, revision: revision + 1, editedAt: new Date().toISOString() };
   if (existing) book.recipes[book.recipes.indexOf(existing)] = saved;
   else book.recipes.unshift(saved);
   return saved;

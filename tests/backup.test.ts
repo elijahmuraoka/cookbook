@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -16,6 +16,7 @@ beforeEach(async () => {
   if (process.env.VERCEL === "1") throw new Error("Run backup tests against local storage only.");
   root = await mkdtemp(join(tmpdir(), "cookbook-backup-"));
   process.env.COOKBOOK_DATA_DIR = join(root, "source");
+  await mkdir(process.env.COOKBOOK_DATA_DIR);
 });
 
 afterEach(async () => {
@@ -25,6 +26,17 @@ afterEach(async () => {
     await rm(root, { recursive: true });
     root = "";
   }
+});
+
+test("missing storage cannot create a replacement book or a successful empty backup", async () => {
+  const archive = join(root, "archive");
+  await expect(exportBackup(archive)).rejects.toThrow("No saved cookbook");
+  const missing = join(root, "disconnected");
+  process.env.COOKBOOK_DATA_DIR = missing;
+  await expect(exportBackup(archive)).rejects.toThrow("storage is unavailable");
+  await expect(changeBook(book => { book.started = true; })).rejects.toThrow("storage is unavailable");
+  await expect(access(missing)).rejects.toThrow();
+  await expect(access(archive)).rejects.toThrow();
 });
 
 async function seed() {
@@ -93,6 +105,8 @@ test("rejects changed media before writing a new collection", async () => {
   process.env.COOKBOOK_DATA_DIR = join(root, "target");
 
   await expect(restoreBackup(archive)).rejects.toThrow("do not match");
+  await expect(access(process.env.COOKBOOK_DATA_DIR!)).rejects.toThrow();
+  await mkdir(process.env.COOKBOOK_DATA_DIR!);
   const { book, etag } = await readBook();
   expect(book.recipes).toHaveLength(0);
   expect(etag).toBeNull();
