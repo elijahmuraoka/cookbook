@@ -2,8 +2,8 @@
 .proof-running { display: flex; gap: 1rem; justify-content: space-between; align-items: baseline; padding: 1rem 0 .75rem; border-bottom: 1px solid var(--line); font-family: var(--serif); font-size: 1.12rem; line-height: 1.25; }
 .proof-label { flex: none; color: var(--accent); font: .75rem/1.4 system-ui, sans-serif; }
 .proof-spread { display: grid; align-items: start; column-gap: clamp(.9rem, 2vw, 1.6rem); padding: 1.4rem 0 0; }
-.proof-spread:has(figure) { grid-template-columns: minmax(0, 1fr) minmax(5.8rem, 32%); }
-.proof-title { grid-column: 1 / -1; font: normal clamp(1.95rem, 2.8vw, 2.5rem)/1.08 var(--serif); letter-spacing: -.035em; margin: 0; }
+.proof-spread[data-photo] { grid-template-columns: minmax(0, 1fr) minmax(5.8rem, 32%); }
+.proof-title { grid-column: 1 / -1; text-wrap: balance; font: normal clamp(1.95rem, 2.8vw, 2.5rem)/1.08 var(--serif); letter-spacing: -.035em; margin: 0; }
 .proof-description { font-size: .97rem; line-height: 1.45; margin-top: .65rem; }
 .proof-facts { font-size: .82rem; color: var(--muted); margin-top: .65rem; line-height: 1.45; }
 .proof-lines { padding: 0; margin: .45rem 0 0; list-style: none; display: grid; gap: .3rem; }
@@ -33,7 +33,7 @@
   .theme-preview[data-pin] { top: 0; }
   .proof-running { padding: .25rem 0; align-items: center; font-size: .92rem; }
   .proof-spread { padding-top: .75rem; column-gap: .8rem; }
-  .proof-spread:has(figure) { grid-template-columns: minmax(0, 1fr) minmax(4rem, 23%); }
+  .proof-spread[data-photo] { grid-template-columns: minmax(0, 1fr) minmax(4rem, 23%); grid-template-rows: max-content 1fr; }
   .proof-title { grid-column: 1; font-size: 1.75rem; line-height: 1.02; }
   .proof-figure { grid-row: 1 / span 2; margin: 0; }
   .proof-description { margin-top: .4rem; font-size: .85rem; }

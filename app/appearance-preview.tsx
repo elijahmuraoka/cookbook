@@ -79,7 +79,7 @@ export default function AppearancePreview({ sheet, recipes, name, theme, dark, p
       </label> : <span className="proof-label">{recipe ? "Book preview" : "Sample recipe"}</span>}
     </div>
     <div key={recipe?.id ?? "sample"}>
-      <div className="proof-spread">
+      <div className="proof-spread" data-photo={photo ? "" : undefined}>
         <h3 className="proof-title">{content.title}</h3>
         <div>
           {description && <p className="proof-description">{description}</p>}

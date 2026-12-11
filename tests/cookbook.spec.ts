@@ -992,6 +992,7 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   const original = { ...await upload.json(), alt: "Synthetic handwritten card" };
   const ingredient = "1½ cups diced pears";
   const cardId = randomUUID();
+  const sparseCardId = randomUUID();
   const otherId = randomUUID();
   const titleOnlyId = randomUUID();
   const card = {
@@ -1002,7 +1003,8 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   };
   const other = { ...card, title: "Baked pears", method: ["Halve the pears."], source: { ...card.source, photo: null } };
   const titleOnly = { ...other, title: "Pear ideas", duration: "", yield: "", ingredients: [], method: [] };
-  for (const [id, content] of [[cardId, card], [otherId, other], [titleOnlyId, titleOnly]] as const) {
+  const sparseCard = { ...titleOnly, title: "Tea eggs", summary: "Steep and serve.", method: ["Serve warm."], source: card.source };
+  for (const [id, content] of [[cardId, card], [otherId, other], [titleOnlyId, titleOnly], [sparseCardId, sparseCard]] as const) {
     expect((await page.request.put("/api/recipes/" + id, { headers, data: { expectedRevision: 0, content } })).ok()).toBe(true);
   }
 
@@ -1013,6 +1015,15 @@ test("appearance previews saved recipes, original cards and unsaved settings", a
   await picker.selectOption(titleOnlyId);
   await expect(preview.getByText("Ingredients and steps haven’t been added yet.")).toBeVisible();
   await expect(preview.getByRole("checkbox")).toHaveCount(0);
+  if (info.project.name === "phone") {
+    await picker.selectOption(sparseCardId);
+    await expect(preview.getByRole("img", { name: original.alt })).toBeVisible();
+    const description = preview.getByText(sparseCard.summary, { exact: true });
+    const title = await preview.getByRole("heading", { name: sparseCard.title, exact: true }).boundingBox();
+    const body = await description.boundingBox();
+    const spacing = await description.evaluate(el => parseFloat(getComputedStyle(el).marginTop));
+    expect(body!.y - (title!.y + title!.height)).toBeCloseTo(spacing, 0);
+  }
   await picker.selectOption(cardId);
   await expect(preview.getByRole("heading", { name: card.title, exact: true })).toBeVisible();
   await expect(preview.locator(".proof-method")).toHaveText(/^1\s*Step 1\.\s*Dice the pears\.$/);
