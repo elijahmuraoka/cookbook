@@ -51,7 +51,8 @@ test("pantry lookup returns the matching edition, stated tastes and revision-lin
   expect(answer.matchedRecipes).toBe(1);
   expect(answer.recipes[0]).toMatchObject({ id: changed.id, title: "Lemon barley", edition: "approved", revision: 1,
     cookUrl: run.origin + "/#read/" + changed.id,
-    cooks: [{ id: cook.id, recipeRevision: 1, changes: cook.changes, observations: [observation] }] });
+    cooks: [{ id: cook.id, recipeRevision: 1, changes: cook.changes, observations: [observation],
+      historyUrl: run.origin + "/#edit/" + changed.id + "/cook/" + cook.id }] });
   expect(run.stdout).not.toContain("Baked apple");
   expect(run.stdout.length).toBeLessThan(4096);
 
@@ -89,6 +90,18 @@ test("a batch of new ideas leaves room for past cooks without overriding a close
   expect(fresh.recipes[0].id).toBe(ideas[2].id);
   const tried = JSON.parse((await context({ ...book, recipes: saved }, [])).stdout);
   expect(tried.recipes[2].id).toBe(saved[2].id);
+});
+
+test("dish words keep the latest cook first while a remembered detail finds a previous attempt", async () => {
+  const recipe = dish(crypto.randomUUID(), "Pear porridge");
+  const cooks = ["2026-03-02", "2026-03-03", "2026-03-04"].map((cookedOn, i) => ({
+    id: crypto.randomUUID(), recipeId: recipe.id, recipeRevision: 1, cookedOn, editedAt: cookedOn + "T12:00:00Z",
+    changes: "", notes: ["The pear was gritty.", "Pear too firm.", "Perfect."][i], rating: [2, 3, 5][i],
+  }));
+  const book = { recipes: [recipe], cooks, taste, observations: [] };
+  const lookup = async (...terms: string[]) => JSON.parse((await context(book, terms)).stdout).recipes[0].cooks;
+  expect((await lookup("pears"))[0].id).toBe(cooks[2].id);
+  expect((await lookup("pear", "gritty"))[0].id).toBe(cooks[0].id);
 });
 
 test("undated cooks on the same day retain their log order across dishes", async () => {
@@ -210,12 +223,14 @@ test("photo lookup finds the right attachment without copying private notes or t
   expect((await lookup("glazing")).photos).toMatchObject([{ caption: photo.alt }]);
   const scan = await lookup("della", "scan");
   expect(scan.photos).toMatchObject([{ kind: "card", caption: card.alt, title: item.draft.title }]);
+  expect(scan.photos[0].historyUrl).toBeUndefined();
   expect(new URL(scan.photos[0].recipeUrl).hash).toBe("#edit/" + item.id);
   const ref = await lookup("creme", "vanilla");
   expect(ref.photos[0].kind).toBe("reference");
   expect(new URL(ref.photos[0].photoUrl).pathname).toBe("/api/media/" + label.id);
   const logged = await lookup("broiler", "2026-04-02");
   expect(logged.photos).toMatchObject([{ kind: "cook", cookId: cook.id, cookedOn: cook.cookedOn }]);
+  expect(new URL(logged.photos[0].historyUrl).hash).toBe("#edit/" + item.id + "/cook/" + cook.id);
   expect(new URL(logged.photos[0].photoUrl).pathname).toBe("/api/media/" + photo.id);
   expect((await lookup("dish", "crust")).photos[0].kind).toBe("dish");
   expect((await lookup("crust", "notebook")).matchedPhotos).toBe(0);
@@ -243,13 +258,16 @@ test("photo lookup bounds large results, preserves recipe associations and fails
   }
 });
 
-test("photo lookup keeps the whole date together and matches caption fragments", async () => {
+test("cook history links distinguish attempts and photo lookup keeps dates together", async () => {
   const recipe = dish(crypto.randomUUID(), "Oat rolls");
   const cooks = ["2026-04-02", "2026-02-04"].map((cookedOn, i) => ({
     id: crypto.randomUUID(), recipeId: recipe.id, cookedOn, changes: "", notes: "",
     photos: [{ id: "dish-" + String(i).repeat(64) + ".webp", alt: "Browning in the oven" }],
   }));
   const book = { recipes: [recipe], cooks };
+  const full = await context(book, [], 200, "book");
+  expect(JSON.parse(full.stdout).cooks.map((cook: { historyUrl: string }) => cook.historyUrl)).toEqual(
+    cooks.map(cook => full.origin + "/#edit/" + recipe.id + "/cook/" + cook.id));
   const find = async (query: string) => JSON.parse((await context(book, [query], 200, "find-photos")).stdout);
   expect((await find("cook 2026-04-02")).photos.map((p: { cookedOn: string }) => p.cookedOn)).toEqual(["2026-04-02"]);
   expect((await find("browni")).matchedPhotos).toBe(2);

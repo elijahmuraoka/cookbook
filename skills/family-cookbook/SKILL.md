@@ -1,6 +1,6 @@
 ---
 name: family-cookbook
-description: Use saved recipes and cook feedback for meal ideas, pantry substitutions, recipe adaptations and cooking questions. Find, save or revise recipes, handwritten cards, food photos and cook logs.
+description: Use when suggesting meals, adapting recipes, choosing substitutions, answering cooking questions, or finding, saving and revising recipes, handwritten cards, food photos and cook logs.
 prerequisites:
   tools:
     - bun
@@ -21,6 +21,8 @@ required_environment_variables:
 
 # Family Cookbook
 
+## Inputs
+
 Use the connected cookbook as the source for this person's recipes, cooks, and stated tastes. Use [the command reference](references/api.md) for extended reads and writes. The connection needs a private URL and a cooking token supplied through the runtime's secret store.
 
 ## Find or propose a recipe
@@ -31,6 +33,8 @@ Use the connected cookbook as the source for this person's recipes, cooks, and s
 - Choose a workable route first. Ask a question if the answer changes what they can cook. State any consequential assumption and suggest a substitution when an ingredient is missing. Preserve a finish the cook liked as an optional suggestion if it fits their stated preferences but is missing from the pantry list.
 - Give clear amounts, sequencing, doneness cues, and timing. Distinguish the recipe as written, a cook's actual changes, and a new proposal.
 - Follow stated likes and dislikes ahead of learned observations. Recent cooks can include disappointments. Check what the cook said before suggesting a repeat. Use the observation's cook record as evidence. Avoid using a plan or a photo alone as evidence that a dish was cooked or enjoyed.
+- For the last attempt, search by dish name alone and check the dates. If the attempt is missing or the user specifies a date, check `book` filtered by recipe ID and `cookedOn`. An edit date cannot confirm a cook date.
+- For a past attempt, link to that cook’s `historyUrl` so the owner can see or correct the notes. When explaining a suggestion, cite the cook that informed it. Distinguish liking a dish overall from praising a specific ingredient.
 - Link to the selected recipe's returned `cookUrl` when the user is ready to cook. When only `recipeUrl` is available, give the private editor link and mention any missing steps or ingredients that matter.
 
 ## Find a saved photo
@@ -43,6 +47,9 @@ For a remembered image, run `bun --no-env-file scripts/cookbook.ts find-photos` 
 - Write a one- or two-sentence description. Group related work into a single method step and prefix any substeps with a dash. Put confirmed cooking tips and substitutions in `chefNotes`. Keep questions about the original in private review notes.
 - If a photo is clearly an original card, attach it as the private source. If it clearly documents a finished cook, offer to match it to the right recipe. For an ambiguous photo, ask what it shows before attaching it. Preserve the photo caption and any credit supplied.
 - Record a new cook for a new attempt. Pass the revision of the approved edition or draft the user cooked from. Save actual changes, a rating only if given, and the user's feedback. Add later photos to that cook. When the user says what they'd change next time, save a short observation linked to that cook. Use the same UUID and request on a retry. Reload the latest revision before reconciling a conflict.
-- Give the user the returned private link to what was saved. Use `cookUrl` after recording a cook so they can find it in Cook history. Suggest review when ingredients or steps are incomplete. Leave sharing and approval in the owner's browser. Keep credentials and private source material out of chat and public attachments.
+
+## Outputs and verification
+
+Check the returned record ID and changes before confirming a save. For a later photo, verify the attachment belongs to the intended cook. Give the user the returned private link to what was saved. After saving a cook, use its `historyUrl`. Suggest review when ingredients or steps are incomplete. Leave sharing and approval in the owner's browser. Keep credentials and private source material out of chat and public attachments.
 
 When the cookbook connection is unavailable, keep helping in chat and clearly state if a requested save could not be verified.

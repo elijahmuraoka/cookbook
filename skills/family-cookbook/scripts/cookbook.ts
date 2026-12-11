@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { cookbookContext, findPhotos, privateUrl, recipeLinks } from "./context";
+import { cookbookContext, findPhotos, historyUrl, privateUrl, recipeLinks } from "./context";
 
 const [command, ...input] = Bun.argv.slice(2);
 // Read commands already emit JSON. Agents sometimes append the conventional flag.
@@ -75,6 +75,7 @@ try {
   } else if (command === "find-photos") {
     data = findPhotos(origin, data, args);
   } else if (command === "book" && Array.isArray(data.recipes)) {
+    for (const cook of data.cooks ?? []) cook.historyUrl = historyUrl(origin, cook);
     for (const recipe of data.recipes) Object.assign(recipe, recipeLinks(origin, recipe));
   } else if (command === "recipe" && data.id) {
     Object.assign(data, recipeLinks(origin, data));
@@ -83,6 +84,7 @@ try {
   } else if (command === "cook" && data.recipeId) {
     data.recipeUrl = privateUrl(origin, "edit", data.recipeId);
     data.cookUrl = privateUrl(origin, "cook", data.recipeId);
+    data.historyUrl = historyUrl(origin, data);
   }
   console.log(JSON.stringify(data));
 } catch (error) {

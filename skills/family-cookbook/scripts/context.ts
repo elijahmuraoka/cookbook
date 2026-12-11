@@ -21,6 +21,10 @@ export function privateUrl(origin: URL, view: "edit" | "read" | "cook", id: stri
   return new URL("/#" + view + "/" + encodeURIComponent(id), origin).href;
 }
 
+export function historyUrl(origin: URL, cook: Pick<Cook, "recipeId" | "id">) {
+  return privateUrl(origin, "edit", cook.recipeId) + "/cook/" + encodeURIComponent(cook.id);
+}
+
 export function recipeLinks(origin: URL, recipe: {
   id: string; published?: unknown; draft?: { ingredients?: unknown[]; method?: unknown[] };
 }) {
@@ -98,8 +102,8 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
       const observations = (byCook.get(cook.id) ?? []).map(note => ({ note, score: hits(note.text, terms) }))
         .sort((a, b) => b.score - a.score);
       const text = [cook.notes, cook.changes, ...observations.map(item => item.note.text)].join(" ");
-      return { cook, observations, text, score: hits(text, terms) };
-    }).sort((a, b) => b.score - a.score || cookOrder(b.cook).localeCompare(cookOrder(a.cook)));
+      return { cook, observations, text };
+    });
 
     function score(content: Content) {
       if (!terms.length) return 0;
@@ -152,12 +156,18 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
     const supporting = lines.map(line => ({ line, score: hits(line.text, terms) }))
       .filter(item => item.score > 0).sort((a, b) => b.score - a.score);
     const evidence = supporting.slice(0, 3).map(({ line }) => ({ ...line, text: excerpt(line.text, 160, terms) }));
-    const cooks = history.slice(0, 2).map(({ cook, observations }, index) => {
+    // A dish name identifies the recipe. Only extra clues should promote an older attempt.
+    const titleWords = new Set(words(content.title));
+    const clues = terms.filter(term => !titleWords.has(term));
+    const attempts = history.map(item => ({ ...item, score: hits(item.text, clues) }))
+      .sort((a, b) => b.score - a.score || cookOrder(b.cook).localeCompare(cookOrder(a.cook)));
+    const cooks = attempts.slice(0, 2).map(({ cook, observations }, index) => {
       const limit = rank === 0 && index === 0 ? 320 : 160;
       const notes = excerpt(cook.notes, limit, terms);
       const changes = excerpt(cook.changes, limit, terms);
       return {
-        id: cook.id, recipeRevision: cook.recipeRevision, cookedOn: cook.cookedOn, rating: cook.rating, changes, notes,
+        id: cook.id, recipeRevision: cook.recipeRevision, historyUrl: historyUrl(origin, cook),
+        cookedOn: cook.cookedOn, rating: cook.rating, changes, notes,
         detailsTruncated: notes !== cook.notes || changes !== cook.changes,
         observations: observations.slice(0, 2).map(({ note }) => note),
         omittedObservations: Math.max(0, observations.length - 2),
@@ -220,7 +230,7 @@ export function findPhotos(origin: URL, book: Book, args: string[]) {
       score, title, kind, caption: excerpt(photo.alt, 180, terms),
       recipeUrl: privateUrl(origin, "edit", recipe.id),
       photoUrl: new URL("/api/media/" + encodeURIComponent(photo.id), origin).href,
-      cookId: cook?.id, cookedOn: cook?.cookedOn,
+      cookId: cook?.id, cookedOn: cook?.cookedOn, historyUrl: cook && historyUrl(origin, cook),
     }));
   }).sort((a, b) => b.score - a.score);
   const end = page * pageSize;
