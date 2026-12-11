@@ -95,6 +95,7 @@ export type Book = {
   cooks?: Cook[];
   taste?: Taste;
   observations?: Observation[];
+  pendingObservations?: Observation[];
   shares?: ShareSnapshot[];
 };
 

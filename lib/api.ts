@@ -9,7 +9,7 @@ import {
   RequestError, requireMediaRole, revisionSchema, saveDraft, saveSchema, settingsSchema, type Book, type Draft,
 } from "./model";
 import {
-  cookSchema, correctObservation, emptyTaste, observationCorrectionSchema, observationSchema, recordObservation, saveCook, tasteSchema,
+  cookSchema, correctObservation, emptyTaste, feedbackForCook, forgetObservation, observationCorrectionSchema, observationSchema, recordObservation, saveCook, tasteSchema,
 } from "./journal";
 import { imageTypes, preparePhoto } from "./media";
 import { activeShare, createShare, guestCanReadPhoto, guestOrigin, shareByToken, validGuestToken } from "./sharing";
@@ -38,8 +38,9 @@ async function form(request: Request): Promise<FormData> {
   catch { throw new RequestError(400, "The upload was interrupted. Select the photo and try again."); }
 }
 
-function ownerBook(book: Book) {
+function ownerBook(book: Book, includePending: boolean) {
   return {
+    ...(includePending && book.pendingObservations ? { pendingObservations: book.pendingObservations } : {}),
     settings: book.settings, started: book.started, agentPaired: !!book.agentHash,
     cookingAgentPaired: !!book.cookingAgentHash, sharingEnabled: !!guestOrigin(),
     cooks: book.cooks ?? [], taste: book.taste ?? emptyTaste, observations: book.observations ?? [],
@@ -165,7 +166,7 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
       return change(book);
     });
 
-    if (section === "book" && !id && method === "GET") return json(ownerBook((await readBook()).book));
+    if (section === "book" && !id && method === "GET") return json(ownerBook((await readBook()).book, !cookingToken));
     if (section === "shares" && id && segments.length === 2) {
       const origin = guestOrigin();
       if (!origin) throw new RequestError(404, "Guest links are not enabled.");
@@ -205,7 +206,10 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
       if (!(await Promise.all(media.map(mediaExists))).every(Boolean)) {
         throw new RequestError(422, "A cook photo is missing. Reattach it and try again.");
       }
-      return json(await changeAsActor(book => saveCook(book, cookId, expectedRevision, content, recipeRevision)));
+      return json(await changeAsActor(book => {
+        const cook = saveCook(book, cookId, expectedRevision, content, recipeRevision);
+        return cookingToken ? cook : { ...cook, feedback: feedbackForCook(book, cookId) };
+      }));
     }
     if (section === "observations" && id && !action) {
       const observationId = idSchema.parse(id);
@@ -218,7 +222,7 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
         return json(await changeBook(book => correctObservation(book, observationId, correction)));
       }
       if (method === "DELETE") {
-        await changeBook(book => { book.observations = book.observations?.filter(item => item.id !== observationId); });
+        await changeBook(book => forgetObservation(book, observationId));
         return json({ removed: true });
       }
     }

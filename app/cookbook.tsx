@@ -350,6 +350,12 @@ export default function Cookbook() {
   useEffect(() => {
     if (!pageFocus.current || auth !== "owner" || routeLoading) return;
     pageFocus.current = false;
+    const review = route.startsWith("#settings/review/") && document.getElementById("review-" + route.split("/")[2]);
+    if (review) {
+      review.focus({ preventScroll: true });
+      review.scrollIntoView({ block: "center" });
+      return;
+    }
     document.querySelector<HTMLElement>("#main-content main")?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [route, auth, routeLoading]);
@@ -434,12 +440,20 @@ export default function Cookbook() {
   const bookPalette = themeSettings?.accentColor
     ? accentPalette(themeSettings.accentColor, dark, themeSettings.secondaryColor) : undefined;
   const journal = book && selected && <RecipeJournal key={selected.id} recipeId={selected.id} cooks={book.cooks ?? []}
+    pending={book.pendingObservations}
     recipeRevision={view === "read" && selected.published ? selected.published.revision : selected.revision}
     onExpired={expiredSession} onDirty={value => { cookDirty.current = value; }}
-    refreshCook={cook => updateBook(current => {
+    refreshCook={({ feedback, ...cook }) => updateBook(current => {
       const other = current.cooks?.find(item => item.id === cook.id);
       if (other && other.revision > cook.revision) return current;
-      return { ...current, cooks: [...(current.cooks ?? []).filter(item => item.id !== cook.id), cook] };
+      const next = { ...current, cooks: [...(current.cooks ?? []).filter(item => item.id !== cook.id), cook] };
+      // The agent may have added a note while this form was open.
+      if (feedback) {
+        for (const key of ["observations", "pendingObservations"] as const) {
+          next[key] = [...(current[key] ?? []).filter(item => item.cookId !== cook.id), ...feedback[key]];
+        }
+      }
+      return next;
     })} />;
   function rememberChecks(key: string, list: number[]) {
     setChecks(current => ({ ...current, [key]: list }));

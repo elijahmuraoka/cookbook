@@ -922,7 +922,35 @@ test("a cooking agent and the browser preserve distinct cooks, original photos a
       data: { expectedText: firstText, text: correctedText } })).status()).toBe(200);
     expect((await page.request.patch(observationPath, { headers: ownerHeaders,
       data: { expectedText: firstText, text: "A stale edit" } })).status()).toBe(409);
-    await page.getByRole("article").filter({ has: page.getByText(correctedText, { exact: true }) })
+    await page.goto("/#cook/" + recipeId);
+    const previousCook = page.getByRole("article").filter({ hasText: "Better with stock" });
+    await previousCook.getByRole("button", { name: "Edit cook" }).click();
+    const lateNote = "Save a spoonful of stock for " + title;
+    expect((await outside.request.put(base + "/api/observations/" + randomUUID(), { headers,
+      data: { cookId: first, text: lateNote } })).ok()).toBeTruthy();
+    await page.getByLabel("How did it turn out?").fill("Stock overpowered the sauce.");
+    await page.getByRole("button", { name: "Save cook" }).click();
+    await page.getByRole("link", { name: "Review what the cookbook learned" }).click();
+    const paused = page.getByRole("article").filter({ hasText: correctedText });
+    await expect(paused.getByText("Stock overpowered the sauce.")).toBeVisible();
+    const late = page.getByRole("article").filter({ hasText: lateNote });
+    await expect(late.getByText("Note paused")).toBeVisible();
+    await expect(paused).toBeFocused();
+    await expect(paused.getByText("Note paused")).toBeVisible();
+    const privateRead = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(privateRead).not.toHaveProperty("pendingObservations");
+    expect(JSON.stringify(privateRead)).not.toContain(correctedText);
+    expect(privateRead.taste.avoids).toBe("Sweet cooking wine");
+    await late.getByRole("button", { name: "Forget note" }).click();
+    await expect(late).toHaveCount(0);
+    await paused.getByRole("button", { name: "Review note" }).click();
+    const reviewedText = "Try water for " + title + ".";
+    await page.getByRole("textbox", { name: "Observation", exact: true }).fill(reviewedText);
+    await page.getByRole("button", { name: "Use this note" }).click();
+    await expect(page.getByText(reviewedText, { exact: true })).toBeVisible();
+    const reviewed = await (await outside.request.get(base + "/api/book", { headers })).json();
+    expect(reviewed.observations).toContainEqual({ id: observation, cookId: first, text: reviewedText });
+    await page.getByRole("article").filter({ has: page.getByText(reviewedText, { exact: true }) })
       .getByRole("button", { name: "Forget observation" }).click();
     await expect(page.getByText("Observation forgotten.")).toBeVisible();
     await page.getByRole("button", { name: "Revoke cooking access" }).click();

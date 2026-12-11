@@ -6,7 +6,7 @@ import { recipeMatcher, mediaId, type Book, type Media, type ReaderContent, type
 import type { Choice, ConflictingField } from "../lib/reconcile";
 
 export type OwnerRecipe = Omit<Recipe, "captureSignature"> & { fromAgent: boolean };
-export type BookView = Pick<Book, "settings" | "started" | "cooks" | "taste" | "observations"> & { recipes: OwnerRecipe[]; agentPaired: boolean; cookingAgentPaired?: boolean; sharingEnabled?: boolean };
+export type BookView = Pick<Book, "settings" | "started" | "cooks" | "taste" | "observations" | "pendingObservations"> & { recipes: OwnerRecipe[]; agentPaired: boolean; cookingAgentPaired?: boolean; sharingEnabled?: boolean };
 
 export function useSystemDark() {
   const [dark, setDark] = useState(false);
