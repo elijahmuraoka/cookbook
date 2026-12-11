@@ -7,7 +7,7 @@ import { reconcileDraft } from "../lib/reconcile";
 import { preparePhoto } from "../lib/media";
 import { activeShare, createShare, guestCanReadPhoto, shareByToken } from "../lib/sharing";
 import {
-  approve, blankDraft, contentSchema, emptyBook, matchesRecipe,
+  approve, blankDraft, contentSchema, emptyBook, recipeMatcher,
   readerContent, requireMediaRole, saveDraft, settingsSchema, type Draft,
 } from "../lib/model";
 
@@ -84,8 +84,17 @@ describe("owner revisions", () => {
   });
 
   test("search accepts accent-free and ingredient terms", () => {
-    expect(matchesRecipe("ragu tomato", "Sunday ragù", ["2 tomatoes"])).toBe(true);
-    expect(matchesRecipe("ragu shrimp", "Sunday ragù", ["2 tomatoes"])).toBe(false);
+    expect(recipeMatcher("ragu tomato")("Sunday ragù", ["2 tomatoes"])).toBe(true);
+    expect(recipeMatcher("ragu shrimp")("Sunday ragù", ["2 tomatoes"])).toBe(false);
+  });
+
+  test("search recognizes caption word forms without shortening dates or partial words", () => {
+    expect(recipeMatcher("steaming berries")("Steam the berry mixture.")).toBe(true);
+    expect(recipeMatcher("browning")("Browned butter")).toBe(true);
+    expect(recipeMatcher("browning")("Brownie batter")).toBe(false);
+    expect(recipeMatcher("browning")("Brownstone kitchen")).toBe(false);
+    expect(recipeMatcher("greens")("Green salad")).toBe(true);
+    expect(recipeMatcher("2026-04-02")("2026-02-04")).toBe(false);
   });
 });
 

@@ -1,3 +1,4 @@
+import { textSearch } from "../skills/family-cookbook/scripts/search";
 import { z } from "zod";
 import type { Cook, Observation, Taste } from "./journal";
 
@@ -127,10 +128,9 @@ export function missingForApproval(content: ReaderContent): string[] {
   return missing;
 }
 
-export function matchesRecipe(query: string, ...fields: (string | string[])[]): boolean {
-  const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-  const haystack = normalize(fields.flat().join(" "));
-  return normalize(query).trim().split(/\s+/).filter(Boolean).every(term => haystack.includes(term));
+export function recipeMatcher(query: string) {
+  const { terms, count } = textSearch(query);
+  return (...fields: (string | string[])[]) => !terms.length || count(fields.flat().join(" ")) === terms.length;
 }
 
 export class RequestError extends Error {

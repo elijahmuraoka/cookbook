@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Cook } from "../lib/journal";
-import { matchesRecipe, mediaId, type Book, type Media, type ReaderContent, type Recipe } from "../lib/model";
+import { recipeMatcher, mediaId, type Book, type Media, type ReaderContent, type Recipe } from "../lib/model";
 import type { Choice, ConflictingField } from "../lib/reconcile";
 
 export type OwnerRecipe = Omit<Recipe, "captureSignature"> & { fromAgent: boolean };
@@ -179,6 +179,7 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
     return content ? [{ recipe, content, photo: coverOf(content) }] : [];
   });
   const query = search.trim();
+  const matchesRecipe = recipeMatcher(query);
   const recipeCooks = new Map<string, Cook[]>();
   if (!reader && query) for (const cook of book.cooks ?? []) {
     const cooks = recipeCooks.get(cook.recipeId) ?? [];
@@ -191,8 +192,8 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
     function match(media: Media, kind: string, ...context: string[]) {
       if (seen.has(media.id)) return;
       const details = [media.alt, kind, ...context];
-      const matches = matchesRecipe(query, ...details)
-        || (!matchesRecipe(query, content.title) && matchesRecipe(query, content.title, ...details));
+      const matches = matchesRecipe(...details)
+        || (!matchesRecipe(content.title) && matchesRecipe(content.title, ...details));
       if (!matches) return;
       seen.add(media.id);
       photoMatches.push({ media, kind, caption: media.alt || kind, title: content.title, recipeId: recipe.id });
@@ -206,7 +207,7 @@ export function RecipeGrid({ book, reader, search, setSearch, share }: {
       match(photo, "Cook photo", cook.cookedOn ?? "", cook.changes, cook.notes);
     }
   }
-  const filtered = entries.filter(({ recipe, content }) => matchesRecipe(search,
+  const filtered = entries.filter(({ recipe, content }) => matchesRecipe(
     content.title, content.summary, content.chefNotes ?? "", content.ingredients, content.method, content.photos.map(photo => photo.alt),
     reader ? [] : [recipe.draft.source.credit, recipe.draft.source.photo?.alt ?? ""],
     reader ? [] : recipe.draft.source.references?.map(photo => photo.alt) ?? [],
