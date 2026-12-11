@@ -33,6 +33,10 @@ Use the connected cookbook as the source for this person's recipes, cooks, and s
 - Follow stated likes and dislikes ahead of learned observations. Recent cooks can include disappointments. Check what the cook said before suggesting a repeat. Use the observation's cook record as evidence. Avoid using a plan or a photo alone as evidence that a dish was cooked or enjoyed.
 - Link to the selected recipe's returned `cookUrl` when the user is ready to cook. When only `recipeUrl` is available, give the private editor link and mention any missing steps or ingredients that matter.
 
+## Find a saved photo
+
+For a remembered image, run `bun --no-env-file scripts/cookbook.ts find-photos` with distinctive words from the caption, dish, credit or cook. For example, try `find-photos lemon card`. If nothing matches, try fewer terms. For more matches, repeat the search with `--page` and the returned `nextPage` before the terms. Captions are clues, not image analysis. Distinguish a reference from evidence of a finished cook. Give the owner the matching private photo and recipe links. If several are plausible, ask which one they meant. Keep originals and links out of public replies.
+
 ## Capture or log a cook
 
 - On a request to save, find the matching recipe first. Keep the original card or link, credit, and confirmed text. A partial recipe can be saved as a draft. Put unreadable or conflicting details in review notes and leave uncertain quantities open.

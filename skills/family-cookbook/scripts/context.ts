@@ -1,13 +1,15 @@
 // This skill is also installed on its own, without the web application's dependencies.
+type Photo = { id: string; alt: string };
 type Content = {
-  title: string; summary: string; duration: string; yield?: string; ingredients: string[]; method: string[]; chefNotes?: string; source?: { credit?: string };
+  title: string; summary: string; duration: string; yield?: string; ingredients: string[]; method: string[]; chefNotes?: string;
+  photos?: Photo[]; source?: { credit?: string; photo?: Photo | null; references?: Photo[] };
 };
 type Recipe = {
   id: string; revision: number; editedAt: string; draft: Content; published?: { revision: number; content: Content };
 };
 type Cook = {
   id: string; recipeId: string; recipeRevision: number; cookedOn: string | null;
-  editedAt: string; changes: string; notes: string; rating: number | null;
+  editedAt: string; changes: string; notes: string; rating: number | null; photos?: Photo[];
 };
 type Observation = { id: string; cookId: string; text: string };
 type Taste = Record<"likes" | "avoids" | "equipment" | "notes", string>;
@@ -169,5 +171,67 @@ export function cookbookContext(origin: URL, book: Book, args: string[]) {
   return {
     selection: search ? "text" : "recent", taste: book.taste,
     matchedRecipes: ranked.length, omittedRecipes: ranked.length - recipes.length, recipes,
+  };
+}
+
+const photoLabels = {
+  card: "handwritten original card scan photo",
+  reference: "reference photo",
+  dish: "dish photo",
+  cook: "cook photo",
+};
+type PhotoKind = keyof typeof photoLabels;
+
+export function findPhotos(origin: URL, book: Book, args: string[]) {
+  if (!Array.isArray(book.recipes) || !Array.isArray(book.cooks)) {
+    throw new Error("Unsupported cookbook response. The agent could not read photo metadata.");
+  }
+  const paging = args[0] === "--page";
+  const page = paging ? Number(args[1]) : 1;
+  const pageSize = 8;
+  if (!Number.isSafeInteger(page * pageSize) || !Number.isInteger(page) || page < 1) {
+    throw new Error("Choose a photo page starting at 1.");
+  }
+  // Match fragments like the library does. Keep a date such as 2026-04-02 intact.
+  const normalize = (text: string) => text.normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  const query = normalize(args.slice(paging ? 2 : 0).join(" ")).trim();
+  const terms = [...new Set(query.split(/\s+/).filter(Boolean))];
+  function count(text: string) {
+    const normalized = normalize(text);
+    return terms.filter(term => normalized.includes(term)).length;
+  }
+  const byRecipe = groupBy(book.cooks, cook => cook.recipeId);
+  const results = book.recipes.flatMap(recipe => {
+    const { title, source, photos } = recipe.draft;
+    // A cover can also belong to a cook. Match each attachment first so words from
+    // different photos never combine into a hit, then show each image once per recipe.
+    const matches = new Map<string, { photo: Photo; kind: PhotoKind; score: number; cook?: Cook }>();
+    function consider(photo: Photo, kind: PhotoKind, cook?: Cook) {
+      const context = cook ? [cook.cookedOn, cook.notes, cook.changes]
+        : kind === "dish" ? [] : [source?.credit];
+      const label = photoLabels[kind];
+      if (count([title, label, photo.alt, ...context].join(" ")) !== terms.length) return;
+      const score = count(photo.alt) * 2 + count(label);
+      const previous = matches.get(photo.id);
+      if (!previous || score > previous.score) matches.set(photo.id, { photo, kind, score, cook });
+    }
+    for (const photo of photos ?? []) consider(photo, "dish");
+    if (source?.photo) consider(source.photo, "card");
+    for (const photo of source?.references ?? []) consider(photo, "reference");
+    for (const cook of byRecipe.get(recipe.id) ?? []) {
+      for (const photo of cook.photos ?? []) consider(photo, "cook", cook);
+    }
+    return [...matches.values()].map(({ photo, kind, score, cook }) => ({
+      score, title, kind, caption: excerpt(photo.alt, 180, terms),
+      recipeUrl: privateUrl(origin, "edit", recipe.id),
+      photoUrl: new URL("/api/media/" + encodeURIComponent(photo.id), origin).href,
+      cookId: cook?.id, cookedOn: cook?.cookedOn,
+    }));
+  }).sort((a, b) => b.score - a.score);
+  const end = page * pageSize;
+  const photos = results.slice(end - pageSize, end).map(({ score, ...match }) => match);
+  return {
+    matchedPhotos: results.length, omittedPhotos: results.length - photos.length,
+    page, nextPage: end < results.length ? page + 1 : null, photos,
   };
 }

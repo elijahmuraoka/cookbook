@@ -11,7 +11,7 @@ function dish(id: string, title: string) {
   };
 }
 
-async function context(book: unknown, words: string[], expectedStatus = 200) {
+async function context(book: unknown, words: string[], expectedStatus = 200, command = "context") {
   const requests: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
@@ -22,7 +22,7 @@ async function context(book: unknown, words: string[], expectedStatus = 200) {
     },
   });
   try {
-    const run = Bun.spawn([process.execPath, "--no-env-file", "scripts/cookbook.ts", "context", ...words], {
+    const run = Bun.spawn([process.execPath, "--no-env-file", "scripts/cookbook.ts", command, ...words], {
       cwd: skill, stdout: "pipe", stderr: "pipe", env: {
         COOKBOOK_URL: server.url.origin, COOKBOOK_AGENT_TOKEN: "test-pairing",
       },
@@ -188,4 +188,66 @@ test("oversize directions stay excerpted and sparse drafts never masquerade as c
   expect(partial.cookUrl).toBeUndefined();
   expect(partial.recipeUrl).toContain("#edit/");
   expect(partial.method).toEqual([]);
+});
+
+test("photo lookup finds the right attachment without copying private notes or the full book", async () => {
+  const item = dish(crypto.randomUUID(), "Crème brûlée");
+  const photo = { id: "dish-" + "a".repeat(64) + ".webp", alt: "Glazed crust", original: "private-original" };
+  const card = { id: "source-" + "b".repeat(64) + ".jpg", alt: "Grandmother’s notebook" };
+  const label = { id: "source-" + "c".repeat(64) + ".png", alt: "Vanilla packaging" };
+  const source = { credit: "Della", note: "private-review", photo: card, references: [label] };
+  const cook = { id: crypto.randomUUID(), recipeId: item.id, cookedOn: "2026-04-02", photos: [photo],
+    changes: "Used a broiler", notes: "private-feedback" };
+  const book = { recipes: [{ ...item, draft: { ...item.draft, photos: [photo], source } }], cooks: [cook] };
+  const lookup = async (...terms: string[]) => JSON.parse((await context(book, terms, 200, "find-photos")).stdout);
+  const all = await context(book, [], 200, "find-photos");
+  expect(all.code, all.stderr).toBe(0);
+  expect(all.requests).toEqual(["GET /api/book"]);
+  expect(JSON.parse(all.stdout).matchedPhotos).toBe(3);
+  expect(all.stdout).not.toMatch(/private-|test-pairing|shallot/);
+  const scan = await lookup("della", "scan");
+  expect(scan.photos).toMatchObject([{ kind: "card", caption: card.alt, title: item.draft.title }]);
+  expect(new URL(scan.photos[0].recipeUrl).hash).toBe("#edit/" + item.id);
+  const ref = await lookup("creme", "vanilla");
+  expect(ref.photos[0].kind).toBe("reference");
+  expect(new URL(ref.photos[0].photoUrl).pathname).toBe("/api/media/" + label.id);
+  const logged = await lookup("broiler", "2026-04-02");
+  expect(logged.photos).toMatchObject([{ kind: "cook", cookId: cook.id, cookedOn: cook.cookedOn }]);
+  expect(new URL(logged.photos[0].photoUrl).pathname).toBe("/api/media/" + photo.id);
+  expect((await lookup("dish", "crust")).photos[0].kind).toBe("dish");
+  expect((await lookup("crust", "notebook")).matchedPhotos).toBe(0);
+});
+
+test("photo lookup bounds large results, preserves recipe associations and fails closed", async () => {
+  const recipes = Array.from({ length: 10 }, (_, i) => {
+    const item = dish(crypto.randomUUID(), "Roll " + i);
+    return { ...item, draft: { ...item.draft, photos: [{ id: "dish-" + "d".repeat(64) + ".webp", alt: "Rolls" }] } };
+  });
+  const run = await context({ recipes, cooks: [] }, ["roll"], 200, "find-photos");
+  expect(run.code, run.stderr).toBe(0);
+  const result = JSON.parse(run.stdout);
+  expect(result).toMatchObject({ matchedPhotos: 10, omittedPhotos: 2 });
+  expect(result.photos).toHaveLength(8);
+  expect(result.nextPage).toBe(2);
+  const next = JSON.parse((await context({ recipes, cooks: [] }, ["--page", "2", "roll"], 200, "find-photos")).stdout);
+  expect(next.nextPage).toBeNull();
+  expect(new Set([...result.photos, ...next.photos].map(photo => photo.recipeUrl)).size).toBe(10);
+  expect((await context({ recipes, cooks: [] }, ["--page", "0"], 200, "find-photos")).code).toBe(1);
+  for (const status of [200, 401]) {
+    const denied = await context({ error: "Unavailable" }, ["roll"], status, "find-photos");
+    expect(denied.code).toBe(1);
+    expect(denied.stdout).toBe("");
+  }
+});
+
+test("photo lookup keeps the whole date together and matches caption fragments", async () => {
+  const recipe = dish(crypto.randomUUID(), "Oat rolls");
+  const cooks = ["2026-04-02", "2026-02-04"].map((cookedOn, i) => ({
+    id: crypto.randomUUID(), recipeId: recipe.id, cookedOn, changes: "", notes: "",
+    photos: [{ id: "dish-" + String(i).repeat(64) + ".webp", alt: "Browning in the oven" }],
+  }));
+  const book = { recipes: [recipe], cooks };
+  const find = async (query: string) => JSON.parse((await context(book, [query], 200, "find-photos")).stdout);
+  expect((await find("cook 2026-04-02")).photos.map((p: { cookedOn: string }) => p.cookedOn)).toEqual(["2026-04-02"]);
+  expect((await find("browni")).matchedPhotos).toBe(2);
 });
